@@ -68,6 +68,7 @@ fn list_panes(program: &str) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::server::spawn::stdio_only(&mut cmd);
     cmd
 }
 
