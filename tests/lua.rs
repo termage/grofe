@@ -159,22 +159,43 @@ fn opt(srv: &TestServer, name: &str) -> String {
 
 /// A chain held behind a deferring command: the `if-shell` form reaches the
 /// hold (the string form splits on `;` into separate runs).
-fn chain(name: &str) -> String {
-    format!("grofe.cmd{{'if-shell','-F','1','run-shell \"sleep 0.3\" ; set -g @{name} 1'}}")
+fn chain(name: &str, shell: &str) -> String {
+    format!("grofe.cmd{{'if-shell','-F','1','run-shell \"{shell}\" ; set -g @{name} 1'}}")
+}
+
+fn unique() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
 }
 
 #[test]
 fn commands_chained_after_a_deferring_one_still_run() {
-    let srv = with_init(&once(&chain("x")));
-    std::thread::sleep(Duration::from_millis(150));
+    let tag = unique();
+    let started = std::env::temp_dir().join(format!("grofe-lua-started-{tag}"));
+    let release = std::env::temp_dir().join(format!("grofe-lua-release-{tag}"));
+    let shell = format!(
+        "touch {}; until [ -e {} ]; do sleep 0.05; done",
+        started.display(),
+        release.display()
+    );
+    let srv = with_init(&once(&chain("x", &shell)));
+    // The shell runs until released, so the chain must still be held.
+    srv.wait_for(|| started.exists(), WAIT)
+        .unwrap_or_else(|e| panic!("{e}; log:\n{}", srv.log()));
     assert_eq!(opt(&srv, "@x"), "", "the chain ran before the shell ended");
+    fs::write(&release, "").expect("release the shell");
     srv.wait_for(|| opt(&srv, "@x") == "1", WAIT)
         .unwrap_or_else(|e| panic!("{e}; log:\n{}", srv.log()));
 }
 
 #[test]
 fn two_deferring_chains_in_one_callback_both_finish() {
-    let srv = with_init(&once(&format!("{} {}", chain("a"), chain("b"))));
+    let srv = with_init(&once(&format!(
+        "{} {}",
+        chain("a", "sleep 0.3"),
+        chain("b", "sleep 0.3")
+    )));
     srv.wait_for(|| opt(&srv, "@a") == "1" && opt(&srv, "@b") == "1", WAIT)
         .unwrap_or_else(|e| panic!("{e}; log:\n{}", srv.log()));
 }
