@@ -29,6 +29,7 @@ pub use load::agents::{
     ConfigAgents, ConfigGrid, ConfigKind, ConfigNew, ConfigPicker, ConfigSidebar,
 };
 pub use load::plugins::{ConfigPlugin, Restart};
+pub use load::resume::{ConfigResume, ConfigTrust};
 pub use load::{load, load_one, load_with_file};
 pub use provenance::{Layer, Provenance, Source};
 
@@ -430,6 +431,8 @@ pub struct Resolved {
     pub pack: Vec<crate::pack::spec::Spec>,
     /// `[agents]` and `[agents.kinds.<name>]`, merged key by key.
     pub agents: ConfigAgents,
+    /// `[resume]`: which programs may be resumed, key by key.
+    pub resume: ConfigResume,
     /// `[notify]`, key by key over the defaults.
     pub notify: NotifyConfig,
     /// Every list option by TOML key (TC.2b), element N at index N.

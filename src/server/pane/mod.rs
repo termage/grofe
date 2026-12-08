@@ -104,6 +104,9 @@ pub enum PaneEventKind {
     /// An OSC 7501 agent status report from the scanner, its body after
     /// `7501;`. Never relayed to the outer terminal.
     AgentStatus(Vec<u8>),
+    /// An OSC 7577 program-resume report, its body after `7577;`. Never
+    /// relayed to the outer terminal.
+    ResumeReport(Vec<u8>),
     /// An OSC 133 `A` from the scanner: the shell drew a new prompt.
     Prompt,
 }

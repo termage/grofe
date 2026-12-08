@@ -11,7 +11,7 @@ use crate::server::agents::{AgentState, Change, Extra, Report, ReportState, Sour
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::server::notify::{Raised, desktop};
 use crate::server::resume::Binding;
-use crate::server::{State, clients, events, hooks, resume};
+use crate::server::{State, clients, events, osc7577, resume};
 use crate::types::{ClientId, PaneId};
 
 /// Whether a client is known to be unfocused: its terminal reported losing
@@ -452,6 +452,7 @@ pub(crate) fn configure(state: &mut State, r: &Resolved) {
     for e in errors {
         clients::log_error(state, "agents", &e);
     }
+    state.osc7577.configure(r);
     super::notify::configure(state, r);
 }
 
@@ -541,24 +542,20 @@ fn set_resume(state: &mut State, pane: PaneId) {
     else {
         return;
     };
-    let argv = resume::resolve_for_pane(state, pane, argv);
-    let binding = a.binding.or_else(|| foreground_binding(state, pane));
-    let Some(p) = state
+    let cwd = state
         .model
         .panes
-        .get_mut(&pane)
-        .filter(|p| p.dead.is_none())
-    else {
+        .get(&pane)
+        .map(|p| p.handle.current_path().unwrap_or_else(|| p.cwd.clone()));
+    let (allowed, text) =
+        osc7577::verdict_text(state.osc7577.rules(), &argv, &cwd.unwrap_or_default());
+    state.osc7577.note(pane, text);
+    if allowed.is_none() {
         return;
-    };
-    let changed = p.resume.as_ref() != Some(&argv) || p.expect.is_some();
-    p.resume = Some(argv);
-    p.expect = None;
-    p.resume_binding = binding;
-    if changed {
-        hooks::resume_changed(state, pane);
     }
-    resume::watch(state);
+    let argv = resume::resolve_for_pane(state, pane, argv);
+    let binding = a.binding.or_else(|| foreground_binding(state, pane));
+    resume::assign(state, pane, argv, binding);
 }
 
 #[cfg(test)]

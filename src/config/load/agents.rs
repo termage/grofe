@@ -203,6 +203,7 @@ impl Loader {
 
     fn kind(&mut self, f: &FileCtx, name: &str, fields: &DeTable) {
         let mut seen = ConfigKind::default();
+        let mut resume_line = None;
         for (k, v) in entries(fields) {
             let field = k.get_ref().as_ref();
             let at = f.line(k.span().start);
@@ -217,6 +218,7 @@ impl Loader {
                 }
                 ("command", _) => Err(wrong("a string")),
                 ("resume", DeValue::String(s)) => {
+                    resume_line = Some(at);
                     seen.resume = Some(s.to_string());
                     Ok(())
                 }
@@ -239,6 +241,12 @@ impl Loader {
                 Ok(()) => self.provenance.set(&key, f.source(at)),
                 Err(msg) => self.error(f.path, at, &key, msg),
             }
+        }
+        if let Some(line) = resume_line {
+            self.warnings.push(format!(
+                "{}:{line}: agents.kinds.{name}.resume is deprecated, use [resume.trust.{name}]",
+                f.path.display()
+            ));
         }
         let merged = self.agents.kinds.entry(name.to_string()).or_default();
         merged.matches = seen.matches.or(merged.matches.take());
@@ -301,7 +309,14 @@ impl Loader {
 
     /// An unknown key is a warning: a later step's table must not break an
     /// older grofe reading the same file.
-    fn unknown_key(&mut self, f: &FileCtx, line: usize, key: &str, word: &str, known: &[&str]) {
+    pub(super) fn unknown_key(
+        &mut self,
+        f: &FileCtx,
+        line: usize,
+        key: &str,
+        word: &str,
+        known: &[&str],
+    ) {
         let hint = match closest(word, known.iter().copied()) {
             Some(s) => format!("did you mean {s}?"),
             None => format!("did you mean one of {}?", known.join(", ")),
@@ -314,7 +329,7 @@ impl Loader {
 }
 
 /// `match`: strings, none empty.
-fn words(a: &[toml::Spanned<DeValue>]) -> Result<Vec<String>, String> {
+pub(super) fn words(a: &[toml::Spanned<DeValue>]) -> Result<Vec<String>, String> {
     a.iter()
         .map(|item| match item.get_ref() {
             DeValue::String(s) if !s.is_empty() => Ok(s.to_string()),

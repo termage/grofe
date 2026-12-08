@@ -251,7 +251,7 @@ pub(crate) fn resolve_for_pane(state: &State, pane: PaneId, mut argv: Vec<String
 
 /// A shell word that means the same quoted or not: nothing the shell
 /// would split, expand or treat as syntax.
-fn plain_word(word: &str) -> bool {
+pub(crate) fn plain_word(word: &str) -> bool {
     !word.is_empty()
         && word
             .chars()
@@ -271,6 +271,32 @@ fn lookup(name: &str, path: &str) -> Option<PathBuf> {
 fn executable(path: &Path) -> bool {
     path.is_absolute()
         && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Sets `pane`'s resume to `argv` bound to `binding`, raising
+/// `resume-changed` when it differs and watching the binding.
+pub(crate) fn assign(state: &mut State, pane: PaneId, argv: Vec<String>, binding: Option<Binding>) {
+    let Some(p) = state
+        .model
+        .panes
+        .get_mut(&pane)
+        .filter(|p| p.dead.is_none())
+    else {
+        return;
+    };
+    let changed = p.resume.as_ref() != Some(&argv) || p.expect.is_some();
+    p.resume = Some(argv);
+    p.expect = None;
+    p.resume_binding = binding;
+    if changed {
+        raise_changed(state, pane);
+    }
+    watch(state);
+}
+
+/// Removes `pane`'s resume and expectation.
+pub(crate) fn clear(state: &mut State, pane: PaneId) {
+    update(state, pane, None, None, None);
 }
 
 /// Records the new state, raising `resume-changed` when it differs.

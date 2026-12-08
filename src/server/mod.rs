@@ -41,6 +41,7 @@ pub(crate) mod menu;
 pub(crate) mod model;
 pub(crate) mod mouse;
 pub(crate) mod notify;
+pub(crate) mod osc7577;
 pub(crate) mod pack_load;
 pub(crate) mod palette;
 pub mod pane;
@@ -267,6 +268,8 @@ pub struct State {
     pub agents: agents::Agents,
     /// The kinds agents are recognised by: the built-ins merged with `[agents.kinds]`.
     pub agent_kinds: Vec<agents::kinds::Kind>,
+    /// OSC 7577 tokens, replay window and `[resume]` rules.
+    pub osc7577: osc7577::Resume7577,
     /// `[agents] enabled`; off, reports and scans change nothing.
     pub agents_enabled: bool,
     /// `[agents.sidebar]`, `[agents.grid]`, `[agents.picker]` and `[agents.new]`.
@@ -500,6 +503,7 @@ fn handle_pane_event(state: &mut State, event: PaneEvent) {
         | PaneEventKind::Path(_)
         | PaneEventKind::Osc(_)
         | PaneEventKind::AgentStatus(_)
+        | PaneEventKind::ResumeReport(_)
         | PaneEventKind::Prompt) => passthrough::on_pane_event(state, pane, kind),
         PaneEventKind::Graphics(bytes) => graphics::on_graphics(state, pane, bytes),
         // The reader handles sixel images; they never reach the actor.
@@ -703,6 +707,7 @@ async fn serve(
         alerts: alerts::Alerts::default(),
         agents: agents::Agents::default(),
         agent_kinds: agents::kinds::builtin(),
+        osc7577: osc7577::Resume7577::default(),
         agents_enabled: true,
         agents_sidebar: crate::config::ConfigAgents::default().sidebar,
         agents_grid: crate::config::ConfigAgents::default().grid,
@@ -1498,6 +1503,7 @@ fn test_state_at(socket: PathBuf) -> (State, mpsc::Receiver<Job>) {
         alerts: alerts::Alerts::default(),
         agents: agents::Agents::default(),
         agent_kinds: agents::kinds::builtin(),
+        osc7577: osc7577::Resume7577::default(),
         agents_enabled: true,
         agents_sidebar: crate::config::ConfigAgents::default().sidebar,
         agents_grid: crate::config::ConfigAgents::default().grid,

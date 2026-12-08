@@ -316,9 +316,13 @@ pub(crate) fn read(
 
 /// `agent explain`: the kind, the state and where the state came from.
 pub(crate) fn explain(state: &State, ctx: &ClientCtx, target: &Target) -> Result<String, String> {
-    let pane = agent_pane(state, ctx, target)?;
+    let pane = state.model.resolve_pane(target, ctx)?;
+    let resume = state
+        .osc7577
+        .verdict(pane)
+        .map(|v| format!("resume: {v}\n"));
     let Some(a) = state.agents.get(pane) else {
-        return Err(format!("pane {pane} is not an agent pane"));
+        return resume.ok_or_else(|| format!("pane {pane} is not an agent pane"));
     };
     let mut out = format!(
         "kind: {}\nstate: {}\n",
@@ -335,6 +339,7 @@ pub(crate) fn explain(state: &State, ctx: &ClientCtx, target: &Target) -> Result
             out.push_str(&format!("source: screen\nfile: {file}\nrule: {rule}\n"));
         }
     }
+    out.extend(resume);
     Ok(out)
 }
 
