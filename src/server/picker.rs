@@ -583,14 +583,12 @@ mod tests {
     async fn child_records_are_rows_under_their_pane() {
         use crate::server::agents::Extra;
         let (mut state, client, p1, _p2, _out) = setup();
-        let at = |id: &str, progress, title: Option<&str>| Extra {
-            id: id.into(),
-            progress,
-            title: title.map(String::from),
-        };
-        state.agents.decorate(p1, &at("", Some(9), None));
+        let root = report(AgentState::Blocked, Some("ask"));
+        state
+            .agents
+            .decorate(p1, &root, &Extra::new("", Some(9), None));
         let r = report(AgentState::Working, None);
-        let x = at("build", Some(42), Some("Build"));
+        let x = Extra::new("build", Some(42), Some("Build"));
         state.agents.apply_child(p1, &r, &x, true, Instant::now());
         open(&mut state, client).expect("open");
         let text = screen_text(&state, client);

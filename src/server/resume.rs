@@ -320,12 +320,14 @@ fn sweep_agents(state: &mut State) {
                 .is_some_and(|a| a.source == Some(Source::Osc))
         {
             let dropped = state.agents.drop_running(pane);
-            crate::server::dispatch::agent::dropped_records(state, pane, dropped);
+            crate::server::dispatch::agent::records_changed(state, pane, dropped);
             continue;
         }
+        let orphans = state.agents.orphans(pane);
         let Some(old) = state.agents.remove(pane) else {
             continue;
         };
+        crate::server::dispatch::agent::records_changed(state, pane, orphans);
         let change = crate::server::agents::Change {
             old: Some(old.state),
             new: None,

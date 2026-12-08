@@ -170,14 +170,6 @@ async fn apply_emits_change() {
     assert!(rx.try_recv().is_err());
 }
 
-fn at(id: &str, progress: Option<u8>, title: Option<&str>) -> Extra {
-    Extra {
-        id: id.into(),
-        progress,
-        title: title.map(String::from),
-    }
-}
-
 /// An OSC 7501 report for a child record makes the root, and the event for
 /// each record names its `id`, `progress` and `title`; a progress change on
 /// the root alone is an event too.
@@ -194,10 +186,10 @@ async fn osc_records_raise_events_with_their_id_progress_and_title() {
         &mut state,
         pane,
         working(),
-        at("a/b", Some(42), Some("Build")),
+        Extra::new("a/b", Some(42), Some("Build")),
     );
-    apply_osc(&mut state, pane, working(), at("", Some(5), None));
-    apply_osc(&mut state, pane, working(), at("", Some(6), None));
+    apply_osc(&mut state, pane, working(), Extra::new("", Some(5), None));
+    apply_osc(&mut state, pane, working(), Extra::new("", Some(6), None));
     state.events.flush(&state.model);
     let mut got = Vec::new();
     while let Ok(Event::AgentChanged {
@@ -235,7 +227,7 @@ async fn a_prompt_drops_running_records_with_events() {
         &mut state,
         pane,
         report(ReportState::Set(AgentState::Working), 1),
-        at("job", None, None),
+        Extra::new("job", None, None),
     );
     let (tx, mut rx) = mpsc::channel(8);
     state

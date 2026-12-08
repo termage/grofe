@@ -980,12 +980,10 @@ mod tests {
         let (mut state, client, p, _out) = setup(160);
         set(&mut state, client, SidebarOp::On).expect("on");
         let now = Instant::now();
-        let at = |id: &str, progress, title: Option<&str>| Extra {
-            id: id.into(),
-            progress,
-            title: title.map(String::from),
-        };
-        state.agents.decorate(p[2], &at("", Some(7), None));
+        let root = report(AgentState::Working, Some("busy"));
+        state
+            .agents
+            .decorate(p[2], &root, &Extra::new("", Some(7), None));
         for (id, st, progress, title) in [
             (
                 "deploy",
@@ -999,7 +997,7 @@ mod tests {
             r.blocked = (st == AgentState::Blocked).then(|| "auth".to_string());
             state
                 .agents
-                .apply_child(p[2], &r, &at(id, progress, title), true, now);
+                .apply_child(p[2], &r, &Extra::new(id, progress, title), true, now);
         }
         let shown: Vec<String> = strip_of(&lines(&state, client, 160))
             .iter()

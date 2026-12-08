@@ -1,7 +1,10 @@
+//! Parser for the body of an `OSC 7501` agent status report, as Program
+//! Status Protocol 0.4 defines it.
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT;
 
-use super::{Extra, ReportState, valid_kind};
+use super::{Extra, ReportState, sanitize, valid_kind};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Osc7501 {
@@ -50,7 +53,7 @@ pub fn parse(body: &[u8]) -> Option<Osc7501> {
                     .then(|| value.to_string());
             }
             "msg" => msg = text(value, MAX_MSG),
-            "title" => title = text(value, MAX_TITLE),
+            "title" => title = text(value, MAX_TITLE).map(|t| sanitize(&t)),
             "app" => app = valid_kind(value).then(|| value.to_string()),
             "id" => id = path(value),
             "progress" => {

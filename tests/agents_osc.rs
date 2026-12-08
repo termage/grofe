@@ -34,8 +34,12 @@ impl Fx {
     }
 
     fn type_line(&self, line: &str) {
+        self.type_in("main", line);
+    }
+
+    fn type_in(&self, target: &str, line: &str) {
         for keys in [&["-l", line][..], &["Enter"][..]] {
-            let mut argv = vec!["send-keys", "-t", "main"];
+            let mut argv = vec!["send-keys", "-t", target];
             argv.extend(keys);
             self.srv.cmd(&argv).expect("send-keys");
         }
@@ -43,11 +47,18 @@ impl Fx {
 
     /// The shell prints each body as one OSC 7501 report.
     fn report(&self, bodies: &[&str]) {
+        self.report_in("main", bodies);
+    }
+
+    fn report_in(&self, target: &str, bodies: &[&str]) {
         let args: Vec<String> = bodies.iter().map(|b| format!("'{b}'")).collect();
-        self.type_line(&format!(
-            "for b in {}; do printf '\\033]7501;%s\\033\\\\' \"$b\"; done",
-            args.join(" ")
-        ));
+        self.type_in(
+            target,
+            &format!(
+                "for b in {}; do printf '\\033]7501;%s\\033\\\\' \"$b\"; done",
+                args.join(" ")
+            ),
+        );
     }
 
     /// One line per record, `format` expanded for each.
@@ -155,6 +166,8 @@ fn status_attention_order() {
     let f = Fx::new();
     f.report(&["state=working", "state=blocked:id=ask"]);
     f.wait_records("#{agent_attention}", &["1", "1"]);
+    f.wait_records("#{agent_state}", &["working", "blocked"]);
+    f.wait_records("#{window_agent_state}", &["blocked", "blocked"]);
     let out = f.srv.cmd(&["agent", "next"]).expect("agent next");
     assert!(!out.contains("no agent needs you"), "{out}");
     f.report(&["state=clear:id=ask"]);
@@ -166,4 +179,55 @@ fn status_tmux_wrapped() {
     let f = Fx::new();
     f.type_line(r"printf '\033Ptmux;\033\033]7501;state=working:id=w\033\033\\\033\\'");
     f.wait_records("#{agent_id}:#{agent_state}", &[":idle", "w:working"]);
+}
+
+#[test]
+fn status_same_id_in_two_panes_stays_separate() {
+    let f = Fx::new();
+    let other = f
+        .srv
+        .cmd(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "main"])
+        .expect("new-window")
+        .trim()
+        .to_string();
+    f.report(&["state=working:id=same"]);
+    f.report_in(&other, &["state=done:id=same"]);
+    let want = |pane: &str, state: &str| format!("{pane} same {state}");
+    let first = f
+        .srv
+        .cmd(&["display-message", "-p", "-t", "main", "#{pane_id}"]);
+    let first = first.expect("pane").trim().to_string();
+    f.srv
+        .wait_for(
+            || {
+                let got = f.records("#{pane_id} #{agent_id} #{agent_state}");
+                got.contains(&want(&first, "working")) && got.contains(&want(&other, "done"))
+            },
+            WAIT,
+        )
+        .unwrap_or_else(|e| {
+            panic!(
+                "{e}: {:?}",
+                f.records("#{pane_id} #{agent_id} #{agent_state}")
+            )
+        });
+}
+
+/// `OSC 7501 ; ? ST` from a pane is answered on its input with the states
+/// and kinds the protocol lists.
+#[test]
+fn status_query_is_answered() {
+    let f = Fx::new();
+    let out = f.srv.home.join("query-reply");
+    let want = "\x1b]7501;?:states=idle,working,done,blocked,error,clear:kinds=permission,question,auth\x1b\\";
+    f.type_line(&format!(
+        r#"sh -c 'stty raw -echo; printf "\033]7501;?\033\\\\"; head -c {} > {}'"#,
+        want.len(),
+        out.display()
+    ));
+    let read = || std::fs::read_to_string(&out).unwrap_or_default();
+    f.srv
+        .wait_for(|| read().len() >= want.len(), WAIT)
+        .unwrap_or_else(|e| panic!("{e}: {:?}", read()));
+    assert_eq!(read(), want);
 }

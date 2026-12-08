@@ -5,7 +5,7 @@
 use super::{Row, State, jobs};
 use crate::cmd::expand;
 use crate::server::agents::worktree::{self, Block};
-use crate::server::agents::{Child, Rank, rank, rank_of, with_progress};
+use crate::server::agents::{Rank, rank, rank_of};
 use crate::server::dispatch::agent;
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::types::{ClientId, PaneId};
@@ -69,15 +69,6 @@ pub(super) fn entry(h: &Header, row: &Row) -> (Rank, String, String) {
         n => format!("{n} agents"),
     };
     (h.rank, format!(" {} · {word}", row.label), count)
-}
-
-/// A child's state, then what it is blocked on or last said.
-fn child_text(c: &Child) -> String {
-    let state = c.state.as_str();
-    match c.blocked.as_deref().or(c.msg.as_deref()) {
-        Some(what) => format!("{state}: {what}"),
-        None => state.to_string(),
-    }
 }
 
 fn field(state: &State, pane: PaneId, format: &str) -> String {
@@ -200,7 +191,7 @@ fn entries<'a>(
                     child: Some(ChildLine {
                         rank: rank_of(c.state, c.unseen),
                         name: format!("   {}", c.name(&id)),
-                        detail: with_progress(child_text(c), c.progress),
+                        detail: c.detail(),
                     }),
                 })
             });

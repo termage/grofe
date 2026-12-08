@@ -80,13 +80,8 @@ fn ensure_record(state: &mut State, pane: PaneId, kind: &str, now: Instant) -> b
 
 /// The change a record that was just made is announced as.
 fn created(state: &State, pane: PaneId) -> Option<Change> {
-    state.agents.get(pane).map(|a| Change {
-        old: None,
-        new: Some(a.state),
-        kind: a.kind.clone(),
-        session_changed: false,
-        msg: None,
-    })
+    let a = state.agents.get(pane)?;
+    Some(Change::of(None, Some(a.state), a.kind.clone(), None))
 }
 
 /// [`apply`] for a report that came from `source`; `x` is what an OSC 7501
@@ -98,7 +93,11 @@ fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Opt
     let now = Instant::now();
     let made = r.state != ReportState::Clear
         && ensure_record(state, pane, r.kind.as_deref().unwrap_or_default(), now);
-    let decorated = x.is_some_and(|x| state.agents.decorate(pane, x));
+    let decorated = x.is_some_and(|x| state.agents.decorate(pane, &r, x));
+    let orphans = match r.state {
+        ReportState::Clear => state.agents.orphans(pane),
+        ReportState::Set(_) => Vec::new(),
+    };
     let seen = is_seen(state, pane);
     let before = state.agents.get(pane).map(|a| (a.state, a.since));
     let first = state
@@ -120,6 +119,9 @@ fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Opt
         }
         return;
     };
+    if change.new.is_none() {
+        records_changed(state, pane, orphans);
+    }
     if change.session_changed && change.new.is_some() {
         set_resume(state, pane);
     }
@@ -132,13 +134,7 @@ fn redecorated(state: &mut State, pane: PaneId) {
     let Some(a) = state.agents.get(pane) else {
         return;
     };
-    let change = Change {
-        old: Some(a.state),
-        new: Some(a.state),
-        kind: a.kind.clone(),
-        session_changed: false,
-        msg: None,
-    };
+    let change = Change::of(Some(a.state), Some(a.state), a.kind.clone(), None);
     events::emit_agent_event(state, pane, "", &change);
     clients::mark_all_dirty(state);
 }
@@ -159,25 +155,23 @@ fn apply_child(state: &mut State, pane: PaneId, r: &Report, x: &Extra) {
         }
     }
     let seen = is_seen(state, pane);
-    if let Some(change) = state.agents.apply_child(pane, r, x, seen, now) {
-        events::emit_agent_event(state, pane, &x.id, &change);
-        clients::mark_all_dirty(state);
-    }
+    let changes = state.agents.apply_child(pane, r, x, seen, now);
+    records_changed(state, pane, changes);
 }
 
 /// A new prompt on `pane`: its `working` and `blocked` records are dropped.
 pub(crate) fn prompt(state: &mut State, pane: PaneId) {
     let dropped = state.agents.drop_running(pane);
-    dropped_records(state, pane, dropped);
+    records_changed(state, pane, dropped);
 }
 
-/// Announces records [`Agents::drop_running`] dropped: each as an
+/// Announces records that changed or went (`""` is the root): each as an
 /// `agent-changed`, then a redraw.
-pub(crate) fn dropped_records(state: &mut State, pane: PaneId, dropped: Vec<(String, Change)>) {
-    if dropped.is_empty() {
+pub(crate) fn records_changed(state: &mut State, pane: PaneId, changes: Vec<(String, Change)>) {
+    if changes.is_empty() {
         return;
     }
-    for (id, change) in &dropped {
+    for (id, change) in &changes {
         if id.is_empty() {
             events::emit_agent_changed(state, pane, change);
         } else {
