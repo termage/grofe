@@ -116,6 +116,7 @@ fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Opt
     }
     if x.is_some() {
         state.agents.bind(pane, foreground_binding(state, pane));
+        watch_running(state, pane);
     }
     let change = match (change, made) {
         (Some(c), true) => Some(Change { old: None, ..c }),
@@ -167,6 +168,14 @@ fn apply_child(state: &mut State, pane: PaneId, r: &Report, x: &Extra) {
     let binding = foreground_binding(state, pane);
     let changes = state.agents.apply_child(pane, r, x, seen, binding, now);
     records_changed(state, pane, changes);
+    watch_running(state, pane);
+}
+
+/// Starts the sweep timer when `pane` has a running record with a process.
+fn watch_running(state: &mut State, pane: PaneId) {
+    if state.agents.watching(pane) {
+        resume::watch(state);
+    }
 }
 
 /// A new prompt on `pane`: its `working` and `blocked` records are dropped.

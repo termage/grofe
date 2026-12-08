@@ -306,15 +306,15 @@ fn sweep_agents(state: &mut State) {
     let panes: Vec<PaneId> = state.agents.iter().map(|(pane, _)| pane).collect();
     for pane in panes {
         let here = state.model.panes.contains_key(&pane);
+        if here {
+            // What OSC 7501 reported ends with its process, whoever made the root.
+            crate::server::dispatch::agent::sweep_ended(state, pane);
+        }
         let Some(a) = state.agents.get(pane) else {
             continue;
         };
-        // What OSC 7501 reported keeps its `done`, `error` and `idle` records.
-        if here && a.source == Some(Source::Osc) {
-            crate::server::dispatch::agent::sweep_ended(state, pane);
-            continue;
-        }
-        if here && !a.binding.is_some_and(|b| !b.alive()) {
+        // An OSC 7501 root keeps its `done`, `error` and `idle` records.
+        if here && (a.source == Some(Source::Osc) || !a.binding.is_some_and(|b| !b.alive())) {
             continue;
         }
         let orphans = state.agents.orphans(pane);

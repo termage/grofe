@@ -234,3 +234,34 @@ fn status_query_is_answered() {
         .unwrap_or_else(|e| panic!("{e}: {:?}", read()));
     assert_eq!(read(), want);
 }
+
+const JOB: &str = r#"sh -c 'printf "\033]7501;state=working:id=job\033\\\\"; sleep 1; exit 0'"#;
+
+/// A root a hook or CLI made is no reason to keep what OSC 7501 reported
+/// running after its process is gone.
+#[test]
+fn status_child_of_a_cli_root_ends_with_its_process() {
+    let f = Fx::new();
+    let cli = format!(
+        "{} -S {} agent report idle --kind claude",
+        env!("CARGO_BIN_EXE_grofe"),
+        f.srv.socket.display()
+    );
+    f.type_line(&cli);
+    f.wait_records("#{agent_state}", &["idle"]);
+    f.type_line(JOB);
+    f.wait_records("#{agent_id}", &["", "job"]);
+    f.wait_records("#{agent_id}", &[""]);
+}
+
+/// The sweep timer stops when nothing runs; a running child restarts it.
+#[test]
+fn status_running_child_restarts_a_stopped_sweep() {
+    let f = Fx::new();
+    f.report(&["state=idle"]);
+    f.wait_records("#{agent_state}", &["idle"]);
+    std::thread::sleep(Duration::from_millis(2500));
+    f.type_line(JOB);
+    f.wait_records("#{agent_id}", &["", "job"]);
+    f.wait_records("#{agent_id}", &[""]);
+}
