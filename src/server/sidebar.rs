@@ -11,24 +11,24 @@
 
 mod headers;
 mod jobs;
+mod text;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use unicode_width::UnicodeWidthChar;
-
 use super::State;
-use super::agents::{Agent, Rank, rank};
+use super::agents::{Agent, Rank, rank, with_progress};
 use super::borders::{PaneBox, PaneLines};
 use super::clients;
 use super::dispatch::agent;
 use super::frameopts;
 use super::input::{Input, InputHook, MouseButton, MouseKind, Routed};
 use super::listview::{ListAction, ListState};
-use super::pane::{CellFlags, SnapCell};
+use super::pane::CellFlags;
 use super::render::{self, Frame, Overlay, OverlayCtx, Screen};
 use super::status::{self, Style};
 pub(crate) use crate::cmd::SidebarOp;
 use crate::types::{ClientId, PaneId};
+use text::{put_cell, put_fit, put_text};
 
 /// Per client: whether the strip was switched on or off, and its list.
 #[derive(Default)]
@@ -122,6 +122,8 @@ struct Row {
     pane: Option<PaneId>,
     label: String,
     header: Option<headers::Header>,
+    /// What an OSC 7501 child record shows, under its pane's row.
+    child: Option<headers::ChildLine>,
 }
 
 /// The lines an entry takes: its name and its detail, then a blank line
@@ -248,14 +250,16 @@ fn glyph(rank: Rank) -> &'static str {
 /// What an entry's second line says: what the agent is blocked on, else
 /// what it last said, else its state.
 fn detail(a: &Agent) -> String {
-    if let Some(reason) = a.blocked.as_deref() {
-        return format!("blocked: {reason}");
-    }
-    match (a.msg.as_deref(), rank(a)) {
-        (Some(text), _) if !text.is_empty() => text.to_string(),
-        (_, Rank::Unseen) => "done, unseen".to_string(),
-        (_, r) => r.as_str().to_string(),
-    }
+    let text = if let Some(reason) = a.blocked.as_deref() {
+        format!("blocked: {reason}")
+    } else {
+        match (a.msg.as_deref(), rank(a)) {
+            (Some(text), _) if !text.is_empty() => text.to_string(),
+            (_, Rank::Unseen) => "done, unseen".to_string(),
+            (_, r) => r.as_str().to_string(),
+        }
+    };
+    with_progress(text, a.progress)
 }
 
 /// The glyph's colour for the agent's state: a blocked agent's is its
@@ -418,7 +422,10 @@ impl Overlay for SidebarOverlay {
         let rows = headers::rows(state, client);
         if inside.framed {
             let (l, r) = render::tab_ends(&look.ends);
-            let shown = rows.iter().filter(|r| r.header.is_none()).count();
+            let shown = rows
+                .iter()
+                .filter(|r| r.header.is_none() && r.child.is_none())
+                .count();
             let title = format!("{l} {shown} {r} agents");
             let content = PaneBox {
                 id: PaneId(0),
@@ -484,72 +491,6 @@ impl Overlay for SidebarOverlay {
     }
 }
 
-fn put_cell(screen: &mut Screen, x: usize, y: usize, c: char, style: &Style) {
-    put_with(screen, x, y, c, style, CellFlags::empty());
-}
-
-fn put_with(screen: &mut Screen, x: usize, y: usize, c: char, style: &Style, flags: CellFlags) {
-    if x >= usize::from(screen.cols) || y >= usize::from(screen.rows) {
-        return;
-    }
-    let at = y * usize::from(screen.cols) + x;
-    screen.cells[at] = SnapCell {
-        c,
-        fg: style.fg,
-        bg: style.bg,
-        flags: style.attrs | flags,
-        zerowidth: Vec::new(),
-        underline_color: style.underline_color,
-        hyperlink: None,
-    };
-}
-
-/// Draws `text` from `x`, cut at column `end` (exclusive). A wide character
-/// that does not fit whole is dropped, not split.
-/// Returns the column after the text.
-fn put_text(
-    screen: &mut Screen,
-    mut x: usize,
-    y: usize,
-    end: usize,
-    text: &str,
-    style: &Style,
-) -> usize {
-    for c in text.chars() {
-        let w = match UnicodeWidthChar::width(c) {
-            Some(w) if w > 0 => w,
-            _ => continue,
-        };
-        if x + w > end {
-            break;
-        }
-        if w == 2 {
-            put_with(screen, x, y, c, style, CellFlags::WIDE_CHAR);
-            put_with(screen, x + 1, y, ' ', style, CellFlags::WIDE_CHAR_SPACER);
-        } else {
-            put_cell(screen, x, y, c, style);
-        }
-        x += w;
-    }
-    x
-}
-
-/// As [`put_text`], but text cut at `end` ends in an ellipsis.
-fn put_fit(screen: &mut Screen, x: usize, y: usize, end: usize, text: &str, style: &Style) {
-    let room = end.saturating_sub(x);
-    let width = |t: &str| {
-        t.chars()
-            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
-            .sum::<usize>()
-    };
-    if width(text) <= room {
-        put_text(screen, x, y, end, text, style);
-        return;
-    }
-    let at = put_text(screen, x, y, end.saturating_sub(1), text, style);
-    put_text(screen, at, y, end, "…", style);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,12 +498,13 @@ mod tests {
     use crate::server::agents::{AgentState, Report, ReportState};
     use crate::server::clients::AttachRequest;
     use crate::server::input::{Mods, Mouse, parse_key};
+    use crate::server::pane::SnapCell;
     use crate::server::{dispatch, test_ctx, test_state};
 
     // The producers (agents, jump, listview, clients::changed) are real code
     // here; nothing is faked.
 
-    fn report(state: AgentState, msg: Option<&str>) -> Report {
+    pub(super) fn report(state: AgentState, msg: Option<&str>) -> Report {
         Report {
             state: ReportState::Set(state),
             kind: Some("claude".into()),
@@ -654,7 +596,7 @@ mod tests {
         SidebarHook.on_input(state, client, &Input::Mouse(m), Instant::now())
     }
 
-    fn screen(state: &State, client: ClientId, cols: u16) -> Screen {
+    pub(super) fn screen(state: &State, client: ClientId, cols: u16) -> Screen {
         let mut screen = Screen::new(cols, 50);
         let cx = OverlayCtx {
             client,
@@ -707,7 +649,7 @@ mod tests {
     }
 
     /// The strip's columns (from the separator column, 127) of each line.
-    fn strip_of(l: &[String]) -> Vec<String> {
+    pub(super) fn strip_of(l: &[String]) -> Vec<String> {
         l.iter().map(|r| r.chars().skip(127).collect()).collect()
     }
 

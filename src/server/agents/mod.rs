@@ -6,19 +6,21 @@ mod history;
 pub(crate) mod kinds;
 pub(crate) mod osc;
 mod rank;
+mod records;
 pub(crate) mod screen;
 mod text;
 pub(crate) mod waiters;
 pub(crate) mod worktree;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Instant;
 
 use crate::server::resume::Binding;
 use crate::types::PaneId;
 
 pub(crate) use detect::Source;
-pub(crate) use rank::{Rank, rank};
+pub(crate) use rank::{Rank, rank, rank_of};
+pub(crate) use records::{Child, with_progress};
 pub(crate) use text::{sanitize, valid_kind, valid_session_id};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +65,26 @@ impl ReportState {
     }
 }
 
+/// What an OSC 7501 report carries besides a [`Report`]: the record it is for
+/// (`id`, `a/b`; empty for the pane's root record) and its decoration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Extra {
+    pub id: String,
+    pub progress: Option<u8>,
+    pub title: Option<String>,
+}
+
+#[cfg(test)]
+impl Extra {
+    pub(crate) fn new(id: &str, progress: Option<u8>, title: Option<&str>) -> Extra {
+        Extra {
+            id: id.into(),
+            progress,
+            title: title.map(String::from),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub state: ReportState,
@@ -90,6 +112,11 @@ pub(crate) struct Agent {
     pub history: VecDeque<String>,
     /// What the state last came from; `None` for a record made by a scan.
     pub source: Option<Source>,
+    /// From the last OSC 7501 report of the root record.
+    pub progress: Option<u8>,
+    pub title: Option<String>,
+    /// The records OSC 7501 reports made under the root, by `id` path.
+    pub children: BTreeMap<String, Child>,
 }
 
 impl Agent {
@@ -107,6 +134,9 @@ impl Agent {
             binding,
             history: VecDeque::new(),
             source: None,
+            progress: None,
+            title: None,
+            children: BTreeMap::new(),
         }
     }
 }
@@ -124,6 +154,24 @@ pub struct Change {
     pub msg: Option<String>,
 }
 
+impl Change {
+    /// A change of a record's state with no session change.
+    pub(crate) fn of(
+        old: Option<AgentState>,
+        new: Option<AgentState>,
+        kind: Option<String>,
+        msg: Option<String>,
+    ) -> Change {
+        Change {
+            old,
+            new,
+            kind,
+            session_changed: false,
+            msg,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Agents {
     map: HashMap<PaneId, Agent>,
@@ -139,24 +187,22 @@ pub struct Agents {
 }
 
 impl Agents {
+    /// Whether a report stamped `ts` is older than the pane's last: it
+    /// changes nothing.
+    pub(crate) fn is_late(&self, pane: PaneId, ts: u64) -> bool {
+        self.map.get(&pane).is_some_and(|a| ts < a.last_report)
+    }
+
     /// Apply a report. `None` when it was dropped or changed nothing.
     pub fn apply(&mut self, pane: PaneId, r: Report, seen: bool, now: Instant) -> Option<Change> {
-        if let Some(a) = self.map.get(&pane)
-            && r.ts < a.last_report
-        {
+        if self.is_late(pane, r.ts) {
             return None;
         }
         self.scan.prompted.remove(&pane);
         let state = match r.state {
             ReportState::Clear => {
                 let a = self.map.remove(&pane)?;
-                return Some(Change {
-                    old: Some(a.state),
-                    new: None,
-                    kind: a.kind,
-                    session_changed: false,
-                    msg: None,
-                });
+                return Some(Change::of(Some(a.state), None, a.kind, None));
             }
             ReportState::Set(s) => s,
         };
@@ -239,6 +285,10 @@ impl Agents {
         let mut a = Agent::new(AgentState::Idle, now, binding);
         a.kind = valid_kind(kind).then(|| kind.to_string());
         self.scan.prompted.remove(&pane);
+        // What OSC 7501 reported below a stale root is not the root's to lose.
+        if let Some(old) = self.map.remove(&pane) {
+            a.children = old.children;
+        }
         self.map.insert(pane, a);
         true
     }
@@ -258,20 +308,21 @@ impl Agents {
         a.unseen = false;
         a.blocked = None;
         a.msg = None;
-        Some(Change {
-            old: Some(old),
-            new: Some(AgentState::Working),
-            kind: a.kind.clone(),
-            session_changed: false,
-            msg: None,
-        })
+        Some(Change::of(
+            Some(old),
+            Some(AgentState::Working),
+            a.kind.clone(),
+            None,
+        ))
     }
 
-    /// Clear `unseen`. True when it was set.
+    /// Clear `unseen` on every record of the pane. True when any was set.
     pub(crate) fn mark_seen(&mut self, pane: PaneId) -> bool {
-        self.map
-            .get_mut(&pane)
-            .is_some_and(|a| std::mem::take(&mut a.unseen))
+        self.map.get_mut(&pane).is_some_and(|a| {
+            let kids = a.children.values_mut();
+            let any = kids.fold(false, |any, c| std::mem::take(&mut c.unseen) | any);
+            std::mem::take(&mut a.unseen) | any
+        })
     }
 
     /// Bell or OSC 9/777 on a pane that never reported (spec §3.3). True when
@@ -317,7 +368,7 @@ impl Agents {
 mod tests {
     use super::*;
 
-    fn report(state: ReportState, ts: u64) -> Report {
+    pub(super) fn report(state: ReportState, ts: u64) -> Report {
         Report {
             state,
             kind: None,
@@ -328,13 +379,13 @@ mod tests {
         }
     }
 
-    fn set(s: AgentState, ts: u64) -> Report {
+    pub(super) fn set(s: AgentState, ts: u64) -> Report {
         report(ReportState::Set(s), ts)
     }
 
-    const P: PaneId = PaneId(1);
+    pub(super) const P: PaneId = PaneId(1);
 
-    fn with(state: AgentState, ts: u64) -> (Agents, Instant) {
+    pub(super) fn with(state: AgentState, ts: u64) -> (Agents, Instant) {
         let now = Instant::now();
         let mut ag = Agents::default();
         ag.apply(P, set(state, ts), true, now);
@@ -433,28 +484,44 @@ mod tests {
 
     /// Spec §2.7 at the store: an OSC 7501 `msg` (base64) and an OSC 9/777
     /// text are sanitised like a CLI `--msg`; an OSC 7501 `app` that is not
-    /// a kind name is dropped.
+    /// a kind name is dropped, and a `msg` with a control character is too.
     #[test]
     fn osc_texts_are_sanitised_when_stored() {
         use base64::Engine as _;
+        let encode = |s| base64::engine::general_purpose::STANDARD.encode(s);
         let evil = "A\x1b[31m\x07\u{85}B#(touch X)##[range=user|x]";
         let want = "A[31mB_(touch X)####[range=user|x]";
+        let osc_msg = |text| {
+            let body = format!("state=blocked:msg={}:app=a b", encode(text));
+            let Some(osc::Osc7501::Report {
+                state, msg, app, ..
+            }) = osc::parse(body.as_bytes())
+            else {
+                panic!("a report");
+            };
+            assert_eq!(app, None);
+            (state, msg)
+        };
+        assert_eq!(osc_msg(evil).1, None);
+        // A title is as much the agent's text as a msg: no format reaches the status line.
         let body = format!(
-            "state=blocked:msg={}:app=a b",
-            base64::engine::general_purpose::STANDARD.encode(evil)
+            "state=working:title={}",
+            encode("T#(touch X)##[range=user|x]")
         );
-        let Some(osc::Osc7501::Report {
-            state, msg, app, ..
-        }) = osc::parse(body.as_bytes())
-        else {
+        let Some(osc::Osc7501::Report { extra, .. }) = osc::parse(body.as_bytes()) else {
             panic!("a report");
         };
-        assert_eq!(app, None);
+        assert_eq!(
+            extra.title.as_deref(),
+            Some("T_(touch X)####[range=user|x]")
+        );
+        let (state, msg) = osc_msg("AB#(touch X)##[range=user|x]");
         let mut r = report(state, 1);
         r.msg = msg;
         let mut ag = Agents::default();
         ag.apply(P, r, false, Instant::now());
-        assert_eq!(ag.get(P).and_then(|a| a.msg.as_deref()), Some(want));
+        let stored = ag.get(P).and_then(|a| a.msg.as_deref());
+        assert_eq!(stored, Some("AB_(touch X)####[range=user|x]"));
 
         let mut ag = Agents::default();
         ag.ensure(P, "claude", None, Instant::now());

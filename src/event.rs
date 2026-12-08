@@ -116,6 +116,14 @@ pub enum Event {
         /// What the report said, if anything.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         msg: Option<String>,
+        /// The OSC 7501 record, `a/b`; empty for the pane's root record.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
+        /// The record's `progress` (0 to 100) and `title`, if it has them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     /// A program in a pane asked to open a URL (`grofe open`, `$BROWSER`);
     /// only for a subscription naming it, so a remote client can open it

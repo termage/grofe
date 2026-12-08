@@ -20,13 +20,13 @@
 - `title` (base64, at most 192 decoded bytes) and `msg` (at most 2048) are decoded as UTF-8; a value that fails to decode, is too long, or holds control characters is dropped and the rest of the report is kept.
 - Each report replaces its record completely: a `working` report without `title` clears an earlier title.
 - `state=clear` removes the record and all its children.
-- A `working` or `blocked` record is dropped when the pane's foreground process exits or an OSC 133 `A` (new prompt) arrives; `done` and `error` survive both.
+- A `working` or `blocked` record is dropped when the foreground process it is bound to exits or an OSC 133 `A` (new prompt) arrives; `done`, `error` and `idle` records survive both (see R1).
 - Pairs without `=` are skipped, unknown keys ignored, a repeated key takes its last value.
-- A sequence over 4096 bytes is dropped whole; a pane keeps at most 256 records, and a report that would make a 257th is dropped.
+- An OSC payload over 4096 bytes (`MAX_OSC`, the `7501;` prefix counts) is dropped whole; a pane keeps at most 256 records, and a report that would make a 257th is dropped.
 - The query `OSC 7501 ; ? ST` is answered `OSC 7501 ; ? : states=idle,working,done,blocked,error,clear : kinds=permission,question,auth ST`, replacing today's `ok` reply.
 - Child records show in the sidebar and picker under their pane's row, indented, with title, state and progress.
 - New format variables `agent_id`, `agent_progress` and `agent_title` work in `grofe agent list -F`, and the `agent-changed` event carries the same three fields; `agent list` prints one line per record, children after their root.
-- The pane's attention state (what `prefix u` jumps to) is the most urgent of its records: blocked, then error, then done, then working, then idle.
+- The pane's attention state (what `prefix u` jumps to) is the most urgent of its records: blocked, then error, then done not yet seen, then working, then idle, then done already seen (see R4).
 - docs/agents.md and the book's agents page describe the protocol keys and link the Rex spec.
 
 ## Edge cases
@@ -49,7 +49,7 @@
 - unit `osc_progress`: 0, 55, 100 kept on working; 101, -1, 5.5 ignored; 50 on `done` ignored.
 - unit `osc_title_msg_limits`: 192-byte title kept, 193 dropped; 2048-byte msg kept, 2049 dropped; control char in decoded title dropped, rest kept.
 - unit `osc_repeated_key_last_wins`: `state=idle:state=working` is working.
-- unit `osc_length_cap`: 4097-byte sequence dropped.
+- unit `osc_payload_cap`: a 4097-byte payload is dropped, 4096 bytes are kept.
 - unit `query_reply`: `?` produces the exact reply bytes above.
 - integration `status_child_records` (tests/agents_osc.rs): print three child reports from a pane, `agent list -F '#{agent_id}'` prints the root and the three child ids.
 - integration `status_clear_removes_children`: `id=a` and `id=a/b` then `state=clear:id=a` leaves neither.
@@ -64,3 +64,10 @@
 
 - Sending 7501 to the outer terminal (grofe consumes it, as today).
 - A grofe-specific extension of the protocol.
+
+## Rulings
+
+- R1 Binding: every record, root and child, is bound to the pane's foreground process (pid and start time) when its report arrives. A `working` or `blocked` record whose bound process is gone is dropped, on exit, on the sweep or when the next report arrives; `done`, `error` and `idle` records are never dropped by this. OSC 133 `A` drops `working` and `blocked` records as before. Replacing a stale root keeps what was reported below it.
+- R2 Late reports: the timestamp check runs before anything changes. A late report changes nothing, its progress and title included.
+- R3 Length cap: the limit is on the OSC payload, `MAX_OSC` (4096 bytes, counted from `7501;`).
+- R4 Attention order: grofe's seen rule stays. A `done` or `error` record not yet seen ranks above `working`; a `done` record already seen ranks below `idle`. A pane sorts by the time of the record that sets its rank.

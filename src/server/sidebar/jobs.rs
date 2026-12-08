@@ -9,6 +9,7 @@ pub(super) fn rows(state: &State) -> impl Iterator<Item = Row> + '_ {
         pane: None,
         label: format!("{} · {}", j.kind, j.label),
         header: None,
+        child: None,
     })
 }
 
@@ -17,6 +18,9 @@ pub(super) fn rows(state: &State) -> impl Iterator<Item = Row> + '_ {
 pub(super) fn entry(agent: Option<&Agent>, row: &Row) -> (Rank, String, String) {
     if let Some(h) = &row.header {
         return super::headers::entry(h, row);
+    }
+    if let Some(c) = &row.child {
+        return (c.rank, c.name.clone(), c.detail.clone());
     }
     match agent {
         Some(a) => (

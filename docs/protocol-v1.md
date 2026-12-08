@@ -150,7 +150,7 @@ shapes.
 | `alert-activity` | `window`, `session`, `pane` | output in a monitored window |
 | `alert-silence` | `window`, `session`, `pane` | silence in a monitored window |
 | `option-changed` | `scope` (`global`, `$N`, `@N` or `%N`), `name`, `value` (nullable: null once unset) | an option's value changed |
-| `agent-changed` | `pane`, `uid`, `kind` (nullable), `old` (nullable: null for a new record), `new` (nullable: null once the record is gone), `msg` (what this report said, not an earlier one's; absent when it said nothing) | a pane's agent state changed; a `system` job shown as a working row is no agent and raises none |
+| `agent-changed` | `pane`, `uid`, `kind` (nullable), `old` (nullable: null for a new record), `new` (nullable: null once the record is gone), `msg` (what this report said, not an earlier one's; absent when it said nothing), `id` (the OSC 7501 record, `a/b`; absent for the pane's own record), `progress` (0 to 100) and `title` (absent when the record has none) | a pane's agent state changed; a `system` job shown as a working row is no agent and raises none |
 | `pane-created` | `pane`, `window`, `session` | a pane came into the server, however it was made; emitted as it enters, before the `window-created` of the command that made it; only for a subscription naming it |
 | `pane-closed` | `pane` | a pane left the server, however it went; emitted as it leaves, after its `pane-exited`; only for a subscription naming it |
 | `open-url` | `url`, `pane` (nullable: null when the caller was not in a pane) | `open-url <url>` (`grofe open`, `$BROWSER`) was run with an `http`, `https` or `file` URL; only for a subscription naming it |

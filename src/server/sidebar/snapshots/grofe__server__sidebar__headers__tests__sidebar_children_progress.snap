@@ -1,0 +1,53 @@
+---
+source: src/server/sidebar/headers.rs
+expression: "shown.join(\"\\n\")"
+---
+
+╭─ ( 3 ) agents ───────────────╮
+│ ‖ b · blocked                │
+│   1 agent                    │
+│                              │
+│ ‖ claude · infra             │
+│   busy 7%                    │
+│                              │
+│ ●   🚀  Deploiement           │
+│   working 42%                │
+│                              │
+│ ‖   deploy/db                │
+│   blocked: auth              │
+│                              │
+│ ‖ a · blocked                │
+│   2 agents                   │
+│                              │
+│ ‖ claude · a:api             │
+│   ask me                     │
+│                              │
+│ · claude · a:web             │
+│   idle                       │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+│                              │
+╰──────────────────────────────╯
