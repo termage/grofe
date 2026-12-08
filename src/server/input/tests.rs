@@ -1597,6 +1597,7 @@ fn default_bindings_add_the_m36_stock_keys_with_notes() {
         ),
         ("w", &["choose-tree", "-Zw"], "Choose a window from a list"),
         ("Space", &["key-menu", "-T", "prefix"], "Show the key menu"),
+        ("C-Space", &["command-palette"], "Open the command palette"),
         ("M-Space", &["next-layout"], "Select next layout"),
         ("U", &["choose-agent"], "Pick an agent"),
         ("?", &["list-keys", "-N"], "List key bindings"),

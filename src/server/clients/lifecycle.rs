@@ -100,6 +100,20 @@ pub(super) fn detach_session_with(
     }
 }
 
+/// Closes every overlay client `id` has open.
+pub(crate) fn close_overlays(state: &mut State, id: ClientId, ctx: &ClientCtx) {
+    crate::server::prompt::client_gone(state, id);
+    crate::server::menu::client_gone(state, id);
+    crate::server::popup::client_gone(state, id);
+    crate::server::tree::client_gone(state, id);
+    crate::server::picker::client_gone(state, id);
+    crate::server::grid::client_gone(state, id);
+    crate::server::tray::client_gone(state, id);
+    crate::server::keymenu::client_gone(state, id);
+    crate::server::palette::client_gone(state, id);
+    crate::server::settings::overlay::client_gone(state, id, ctx);
+}
+
 /// Removes a client; with a reason, it is told why (its connection writes
 /// what is still pending, then the `exit` frame).
 pub(super) fn remove(state: &mut State, id: ClientId, reason: Option<String>) {
@@ -107,15 +121,8 @@ pub(super) fn remove(state: &mut State, id: ClientId, reason: Option<String>) {
     let Some(mut c) = state.clients.remove(&id) else {
         return;
     };
-    crate::server::prompt::client_gone(state, id);
-    crate::server::menu::client_gone(state, id);
-    crate::server::popup::client_gone(state, id);
-    crate::server::tree::client_gone(state, id);
-    crate::server::picker::client_gone(state, id);
+    close_overlays(state, id, &c.ctx);
     crate::server::sidebar::client_gone(state, id);
-    crate::server::grid::client_gone(state, id);
-    crate::server::keymenu::client_gone(state, id);
-    crate::server::settings::overlay::client_gone(state, id, &c.ctx);
     crate::server::mouse::client_gone(state, id);
     if let (Some(tx), Some(reason)) = (c.exit.take(), reason) {
         let _ = tx.send(reason);

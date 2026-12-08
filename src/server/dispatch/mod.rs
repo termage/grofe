@@ -56,7 +56,7 @@ use crate::server::clients::CommandLog;
 use crate::server::model::{Model, Pane};
 use crate::server::pane::{PaneHandle, PaneSpawn, pane_shell, usable_cwd};
 use crate::server::{
-    State, clients, graphics, grid, keymenu, picker, prompt, settings, sidebar, tray,
+    State, clients, graphics, grid, keymenu, palette, picker, prompt, settings, sidebar, tray,
 };
 use crate::types::{PaneId, SessionId, WindowId};
 use crate::{compat, server};
@@ -532,6 +532,11 @@ fn route(state: &mut State, ctx: &ClientCtx, cmd: Command) -> Result<String, Str
             let table = k.table.as_deref().unwrap_or("prefix");
             keymenu::open(state, client, table).map(|()| String::new())
         }
+        Command::CommandPalette(p) => {
+            let client = clients::current_client(state, ctx).ok_or("no client")?;
+            palette::open(state, client, p.table.as_deref()).map(|()| String::new())
+        }
+        Command::Action { name } => palette::run_action(state, ctx, &name),
     }
 }
 

@@ -16,6 +16,25 @@ too in a table where `/` is not bound; in the prefix table `/` is
 `Describe key binding`. `Enter` runs the selected row, `Escape` leaves search
 and then closes the menu.
 
+## The command palette
+
+`prefix C-Space` (`command-palette`) opens one list of every bound key, every
+grofe command and every [Lua action](lua.md#actions-in-the-command-palette).
+Typing filters it at once with the fuzzy matcher the key menu uses; matched
+characters are underlined. Each row shows its title, a tag (`key`, `cmd` or
+`action`) and, for a binding, its key (`prefix z`). Rows sort by match score; with an
+empty filter the 10 entries you ran last come first.
+
+- `Enter` runs the row: a binding runs its command, an action its Lua
+  function, a command that needs no arguments runs, and one that needs
+  arguments opens the `prefix :` prompt filled with the command and a space.
+- `Up`, `Down`, `C-p`, `C-n` and the mouse wheel move; `Escape` or `C-g` closes
+  the palette and runs nothing.
+- A command that a binding already runs is listed once, as the binding.
+- `command-palette -T <table>` lists only the bindings of that key table.
+- The key menu stays as it is: press a key to run it. Its footer names
+  `C-Space palette`.
+
 ## window
 
 | Key | Does | Command | tmux |
@@ -161,6 +180,7 @@ and then closes the menu.
 |---|---|---|---|
 | `/` | Describe key binding | `command-prompt -k -p key "list-keys -1N \"%%\""` | same |
 | `?` | List key bindings | `list-keys -N` | same |
+| `C-Space` | Open the command palette | `command-palette` | grofe's own |
 | `Space` | Show the key menu | `key-menu -T prefix` | tmux: Select next layout |
 
 ## prompt

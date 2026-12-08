@@ -191,7 +191,7 @@ fn labels_are_formats() {
     assert_eq!(agents.label, "Agents (3)");
 }
 /// A server with a client attached to session `a`, running one agent.
-fn client_state() -> (State, ClientId) {
+pub(crate) fn client_state() -> (State, ClientId) {
     use crate::protocol::ClientCtx;
     use crate::server::clients::AttachRequest;
     use crate::server::{dispatch, test_ctx, test_state};

@@ -208,6 +208,51 @@ pub fn draw_frame(screen: &mut Screen, area: Rect, title: &str) -> bool {
     true
 }
 
+/// `style` with `flags` added.
+pub(crate) fn with(mut style: Style, flags: CellFlags) -> Style {
+    style.attrs |= flags;
+    style
+}
+
+/// The dim key hint in the box's bottom edge.
+pub(crate) fn draw_hint(screen: &mut Screen, area: Rect, hint: &str) {
+    if area.cols <= 6 || area.rows <= 2 {
+        return;
+    }
+    let dim = with(Style::default(), CellFlags::DIM);
+    let hint = format!(" {} ", fit_text(hint, usize::from(area.cols) - 6));
+    let (x, y) = (usize::from(area.x) + 2, usize::from(area.y + area.rows) - 1);
+    put_text(
+        screen,
+        x,
+        y,
+        usize::from(area.x + area.cols) - 1,
+        &hint,
+        &dim,
+    );
+}
+
+/// Draws `shown`, which is `orig` or `orig` cut to end in `…`, from `x`:
+/// the chars whose index in the haystack (`at` plus their place in `orig`)
+/// is in `hits` take `mark`, the rest `style`. A char cut to `…` is not a
+/// match. Returns the column after it.
+pub(crate) fn put_marked(
+    screen: &mut Screen,
+    (mut x, end, y): (usize, usize, usize),
+    (orig, shown): (&str, &str),
+    at: Option<usize>,
+    hits: &[usize],
+    (style, mark): (&Style, &Style),
+) -> usize {
+    let orig: Vec<char> = orig.chars().collect();
+    for (i, c) in shown.chars().enumerate() {
+        let hit = at.is_some_and(|at| orig.get(i) == Some(&c) && hits.contains(&(at + i)));
+        let st = if hit { mark } else { style };
+        x = put_text(screen, x, y, end, c.encode_utf8(&mut [0; 4]), st);
+    }
+    x
+}
+
 /// A list's query line in cells `x..end` of row `y`: `prompt` in its
 /// style, the query, and `placeholder` dimmed while the query is empty.
 pub fn query_line(

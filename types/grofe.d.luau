@@ -47,6 +47,15 @@ export type NotifyOptions = {
 	reply: boolean?,
 }
 
+export type ActionSpec = {
+	name: string,
+	-- shown in the command palette; the name when missing
+	title: string?,
+	-- called with `args` (as a list) when it has any
+	run: (args: { string }?) -> (),
+	args: { string }?,
+}
+
 -- fn gets `value`, or the label when a table has no value
 export type ChooseItem = string | { label: string, value: any? }
 
@@ -68,6 +77,7 @@ declare grofe: {
 	cmd: (command: { string } | string) -> string,
 	fmt: (format: string, target: string?) -> string,
 	bind: (table: string, key: string, fn: () -> (), opts: BindOptions?) -> number,
+	action: (spec: ActionSpec) -> number,
 	on: (event: string, fn: (payload: { [string]: any }) -> (), opts: OnOptions?) -> number,
 	every: (ms: number, fn: () -> ()) -> number,
 	system: (argv: { string }, fn: (result: SystemResult) -> (), opts: SystemOptions?) -> number,

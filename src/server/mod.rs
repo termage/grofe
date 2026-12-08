@@ -42,6 +42,7 @@ pub(crate) mod model;
 pub(crate) mod mouse;
 pub(crate) mod notify;
 pub(crate) mod pack_load;
+pub(crate) mod palette;
 pub mod pane;
 pub mod passthrough;
 pub(crate) mod picker;
@@ -252,6 +253,7 @@ pub struct State {
     pub notify_runner: notify::desktop::Runner,
     pub trays: tray::Trays,
     pub keymenus: keymenu::Menus,
+    pub palettes: palette::Palettes,
     pub settings_menus: settings::overlay::Menus,
     /// The paste buffers (TM.4).
     pub buffers: buffers::Buffers,
@@ -416,6 +418,8 @@ fn register_builtins(state: &mut State) {
     register_overlay(state, Arc::new(settings::overlay::SettingsOverlay));
     register_input_hook(state, Arc::new(keymenu::KeyMenuHook));
     register_overlay(state, Arc::new(keymenu::KeyMenuOverlay));
+    register_input_hook(state, Arc::new(palette::PaletteHook));
+    register_overlay(state, Arc::new(palette::PaletteOverlay));
     register_input_hook(state, Arc::new(tree::TreeHook));
     register_overlay(state, Arc::new(tree::TreeOverlay));
     // After every overlay hook, so a grid or picker keeps its keys and
@@ -691,6 +695,7 @@ async fn serve(
         notify_runner: notify::desktop::Runner::default(),
         trays: tray::Trays::default(),
         keymenus: keymenu::Menus::default(),
+        palettes: palette::Palettes::default(),
         settings_menus: settings::overlay::Menus::default(),
         buffers: buffers::Buffers::default(),
         copy: copy::Copies::default(),
@@ -1485,6 +1490,7 @@ fn test_state_at(socket: PathBuf) -> (State, mpsc::Receiver<Job>) {
         notify_runner: notify::desktop::Runner::default(),
         trays: tray::Trays::default(),
         keymenus: keymenu::Menus::default(),
+        palettes: palette::Palettes::default(),
         settings_menus: settings::overlay::Menus::default(),
         buffers: buffers::Buffers::default(),
         copy: copy::Copies::default(),

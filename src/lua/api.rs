@@ -20,6 +20,16 @@ pub trait Host {
         desc: Option<String>,
         repeat: bool,
     ) -> Result<(), String>;
+    /// Lists callback `id` in the command palette as `title`, to run by
+    /// `name`; `args` go to the callback as a list. Gives the id of the
+    /// callback of the action this one replaced, which is freed.
+    fn action(
+        &mut self,
+        name: &str,
+        title: &str,
+        id: u32,
+        args: Vec<String>,
+    ) -> Result<Option<u32>, String>;
     /// Calls `id` for `event`, only for `pane` when it is given.
     fn subscribe(&mut self, event: &str, id: u32, pane: Option<&str>) -> Result<(), String>;
     fn every(&mut self, ms: u64, id: u32) -> Result<(), String>;
@@ -163,6 +173,28 @@ fn install_in(lua: &Lua) -> mlua::Result<()> {
                 add_callback(lua, f, |id| host.call((table, key, id, desc, repeat)))
             },
         )?,
+    )?;
+    g.set(
+        "action",
+        host_function(lua, |lua, spec: Table| {
+            let host = host_fn(lua, "action")?;
+            let name: String = spec.get("name")?;
+            let title = spec
+                .get::<Option<String>>("title")?
+                .unwrap_or_else(|| name.clone());
+            let args = spec.get::<Option<Vec<String>>>("args")?.unwrap_or_default();
+            let run: Function = spec.get("run")?;
+            let mut replaced = None;
+            let id = add_callback(lua, run, |id| {
+                replaced = host.call::<Option<u32>>((name, title, id, args))?;
+                Ok(())
+            })?;
+            if let Some(old) = replaced {
+                lua.named_registry_value::<Table>(CALLBACKS)?
+                    .set(old, Value::Nil)?;
+            }
+            Ok(id)
+        })?,
     )?;
     g.set(
         "on",
@@ -360,6 +392,16 @@ pub fn enter<R>(
                     )| {
                         host.borrow_mut()
                             .bind(&table, &key, id, desc, repeat)
+                            .map_err(err)
+                    },
+                )?,
+            )?;
+            t.set(
+                "action",
+                scope.create_function_mut(
+                    |_, (name, title, id, args): (String, String, u32, Vec<String>)| {
+                        host.borrow_mut()
+                            .action(&name, &title, id, args)
                             .map_err(err)
                     },
                 )?,

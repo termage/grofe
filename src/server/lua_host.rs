@@ -11,7 +11,7 @@ use crate::server::agents::{headless, valid_kind};
 use crate::server::events::Scope;
 use crate::server::input::{Binding, BindingSource, Key, parse_key};
 use crate::server::lua_async::Async;
-use crate::server::{State, clients, dispatch, prompt};
+use crate::server::{State, clients, dispatch, palette, prompt};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -166,6 +166,26 @@ impl Host for StateHost<'_> {
         Ok(())
     }
 
+    fn action(
+        &mut self,
+        name: &str,
+        title: &str,
+        id: u32,
+        args: Vec<String>,
+    ) -> Result<Option<u32>, String> {
+        let action = palette::Action {
+            name: name.to_string(),
+            title: title.to_string(),
+            id,
+            args,
+        };
+        let replaced = palette::add_action(self.state, action);
+        if replaced.is_some() {
+            log(self.state, format!("lua: action {name} replaced"));
+        }
+        Ok(replaced)
+    }
+
     fn subscribe(&mut self, event: &str, id: u32, pane: Option<&str>) -> Result<(), String> {
         let scope = match pane {
             Some(p) => {
@@ -220,6 +240,7 @@ impl Host for StateHost<'_> {
 
     fn cancel(&mut self, id: u32) {
         dispatch::agent_control::cancel_lua(self.state, self.async_.generation(), id);
+        palette::forget_action(self.state, id);
         self.async_.cancel(id);
         headless::cancel(self.state, self.async_.generation(), id);
         let Some(r) = self.replaced.remove(&id) else {
@@ -439,6 +460,7 @@ pub(crate) fn reset(state: &mut State) {
     }
     headless::clear(state);
     dispatch::agent_control::clear_lua(state);
+    palette::clear_actions(state);
     crate::server::picker::chooser::clear(state);
     ui::clear(state);
     let ours = BindingSource::Plugin(PLUGIN.into());

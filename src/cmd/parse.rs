@@ -1701,6 +1701,13 @@ pub(super) fn lua_call(flags: &Args) -> Result<Command, ParseError> {
     Ok(Command::LuaCall { id })
 }
 
+pub(super) fn action(flags: &Args) -> Result<Command, ParseError> {
+    let [name] = flags.argv else {
+        return Err(perr("action needs one name"));
+    };
+    Ok(Command::Action { name: name.clone() })
+}
+
 pub(super) fn parse_drag_pane(flags: &Args) -> Result<Command, ParseError> {
     if !flags.on('M') {
         return Err(perr("drag-pane needs -M"));
@@ -2737,7 +2744,7 @@ pub fn split_argv(argv: &[String]) -> Vec<Vec<String>> {
     cmds
 }
 
-pub use super::table::{canonical_name, verb_name};
+pub use super::table::{canonical_name, verb_name, verbs};
 
 /// The generic path of every table verb: scan the flags, check the
 /// positional bounds (tmux's wording), hand them to the row's builder.
@@ -4581,6 +4588,32 @@ mod tests {
             parse(&argv(&["key-menu", "-x"])),
             Err(ParseError::UnknownFlag("key-menu".to_string(), 'x'))
         );
+    }
+
+    #[test]
+    fn command_palette_flags() {
+        assert_eq!(
+            parse(&argv(&["command-palette"])),
+            Ok(Command::CommandPalette(CommandPalette { table: None }))
+        );
+        assert_eq!(
+            parse(&argv(&["command-palette", "-T", "root"])),
+            Ok(Command::CommandPalette(CommandPalette {
+                table: Some("root".to_string())
+            }))
+        );
+    }
+
+    #[test]
+    fn action_takes_one_name() {
+        assert_eq!(
+            parse(&argv(&["action", "deploy"])),
+            Ok(Command::Action {
+                name: "deploy".to_string()
+            })
+        );
+        assert!(parse(&argv(&["action"])).is_err());
+        assert!(parse(&argv(&["action", "a", "b"])).is_err());
     }
 
     #[test]

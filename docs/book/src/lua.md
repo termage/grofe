@@ -86,6 +86,7 @@ grofe.cmd("new-window -n logs; split-window") -- string form, commands run in or
 local s = grofe.fmt("#{session_name}", "%1") -- expand a format, target optional
 local id = grofe.bind("prefix", "g", function() grofe.cmd("display-message hi") end,
   { desc = "Say hi", ["repeat"] = false })   -- bind a key, returns an id
+grofe.action{ name = "deploy", title = "Deploy staging", run = function() end } -- in the palette
 grofe.on("window-created", function(e) grofe.log("new window") end)
 grofe.on("pane-closed", function(e) grofe.log(e.pane) end, { pane = "%3" }) -- one pane only
 grofe.every(2000, function() end)            -- timer, at least 100 ms
@@ -186,6 +187,30 @@ directory for the key press that runs the callback, and for a chooser or input c
 opened. A key bound to the `lua` command is a key press too. Outside one (a pack loading, a timer, an event, `lua` or `lua-call` from the shell) the fields are `nil`. A
 chooser or prompt opened from a callback with no key press shows on the most recently active
 client.
+
+### Actions in the command palette
+
+`grofe.action{ name, title, run, args }` lists a function in the
+[command palette](keys.md#the-command-palette) (`prefix C-Space`) as `title`, tagged `action`, and
+returns its callback id. `name` is required; `title` is the text shown and defaults to the name;
+`run` is required and is called when you pick the entry, as for a key press (`grofe.context()`
+reports the client and pane). With `args`, a list of strings, `run` receives it as its argument.
+`bind-key D action deploy` (or `grofe.cmd{"bind-key", "D", "action", "deploy"}`) binds the action
+to a key. Ask questions from `run` with `grofe.choose` and `grofe.input`. A second action with
+the same name replaces the first and writes a line to `show-messages`. An action that raises
+shows its error in the message line and in `show-messages`; the palette has closed by then.
+
+```lua
+grofe.action{
+  name = "deploy",
+  title = "Deploy staging",
+  run = function()
+    grofe.input("Tag: ", function(tag)
+      if tag then grofe.cmd{ "run-shell", "-b", "./deploy.sh " .. tag } end
+    end)
+  end,
+}
+```
 
 ### JSON
 
