@@ -76,8 +76,11 @@ Reconnects never ask for a password (ssh runs with `BatchMode=yes`), so use keys
 
 ## Forwarding
 
-- **Clipboard.** Copies from programs (OSC 52) and from copy mode reach your terminal through
-  the screen stream, as they do locally; `set-clipboard` decides which.
+- **Clipboard.** Remote to local only: nothing on the remote can read your clipboard. A copy-mode
+  copy on the remote always reaches your terminal as OSC 52 through the screen stream, as it does
+  locally. A program's own OSC 52 does too once the remote has `set-clipboard on`; the default
+  `external` ignores programs. It arrives once, also after a reconnect and through a nested grofe.
+  Your terminal must accept OSC 52 (enable it in its settings if it asks).
 - **Notifications** reach your terminal the same way.
 - **Opening URLs.** Panes get `BROWSER` set to a small `grofe-open` program the server writes next to
   its `tmux` link, while `forward-browser` is on (the default), so a program that opens a link on the remote opens it on your machine. You can run
