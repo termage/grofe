@@ -88,3 +88,18 @@ enabled = false                 # removes a built-in rule
 - A `detect` rule that resumes programs which never report (Rex's `detect = true`, e.g. ssh); later, once rules exist.
 - Environment variables in resume records (the protocol has none).
 - A feature query for 7577 (the protocol has none).
+
+## Rulings
+
+- Per-flag rules (`flags`, `unknown-flags`) are out of scope: a rule allows a program (and an
+  optional `dir`), with the arguments it reported. `rule_flags` and the `flag --x refused` reason
+  are dropped.
+- Records are not kept in a separate list: the latest allowed report or hook-derived resume is
+  the pane's `resume`, bound to the reporting pid. A later hook resume replaces a report and the
+  other way round.
+- The reported `cwd` is checked against `dir`; restore uses the pane's saved directory.
+- Reasons are shown by `agent explain` (`no rule`, `dir`, `bad grammar`, `report ignored: bad
+  mac|bad time|replay`), not logged; it also works on a pane that is not an agent.
+- A bare argv[0] (`nvim`) is accepted; relative means a path with a slash that is not absolute.
+- The mac uses `ring`, already in the tree through rustls. The root and `allow-root` case has no
+  container e2e yet.

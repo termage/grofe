@@ -525,6 +525,7 @@ dependencies = [
  "rcgen",
  "regex",
  "regex-automata",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

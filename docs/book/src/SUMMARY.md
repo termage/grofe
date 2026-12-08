@@ -13,6 +13,7 @@
 - [Framed panes](framed-panes.md)
 - [Scratchpads](scratchpads.md)
 - [Agent sessions](agents.md)
+- [Resume](resume.md)
 - [Remote sessions](remote.md)
 - [Privacy](privacy.md)
 - [Messages and the prompt](messages.md)

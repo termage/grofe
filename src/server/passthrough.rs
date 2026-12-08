@@ -75,7 +75,7 @@ const MAX_DCS_TMUX: usize = 1024 * 1024 - 6;
 /// (12, 112), clipboard (52) and agent status (7501); each then meets its bare filters (the
 /// OSC 7 text check, [`relayed`] leaving `12;?` to the emulator).
 const WRAPPED_OSC: &[&[u8]] = &[
-    b"0", b"2", b"7", b"8", b"9", b"12", b"52", b"112", b"777", b"7501",
+    b"0", b"2", b"7", b"8", b"9", b"12", b"52", b"112", b"777", b"7501", b"7577",
 ];
 
 const ESC: u8 = 0x1b;
@@ -600,6 +600,8 @@ impl Scanner {
             found.extend(osc52_store(body).or_else(|| osc52_query(body, bel)));
         } else if let Some(body) = payload.strip_prefix(b"7501;") {
             found.push(PaneEventKind::AgentStatus(body.to_vec()));
+        } else if let Some(body) = payload.strip_prefix(b"7577;") {
+            found.push(PaneEventKind::ResumeReport(body.to_vec()));
         } else if relayed(&payload) {
             found.push(PaneEventKind::Osc(payload));
         }
@@ -777,6 +779,7 @@ pub(crate) fn on_pane_event(state: &mut State, pane: PaneId, kind: PaneEventKind
         PaneEventKind::AgentStatus(body) => {
             crate::server::dispatch::agent::on_status(state, pane, &body)
         }
+        PaneEventKind::ResumeReport(body) => crate::server::osc7577::on_report(state, pane, &body),
         PaneEventKind::Prompt => crate::server::dispatch::agent::prompt(state, pane),
         // As tmux 3.7b's `input_osc_52` (recorded): only under `on`, a
         // store makes a buffer and goes, with the pane's own parameter, to

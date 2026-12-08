@@ -20,6 +20,7 @@ mod include;
 pub mod notify;
 pub mod pack;
 pub mod plugins;
+pub mod resume;
 
 use crate::cmd;
 use crate::server::dispatch::options::{Options, Owner};
@@ -102,6 +103,7 @@ struct Loader {
     plugins: plugins::Merge,
     pack: Vec<crate::pack::spec::Spec>,
     agents: agents::Merge,
+    resume: resume::ConfigResume,
     notify: notify::Merge,
     user_options: BTreeMap<String, String>,
     environment: Vec<(String, String)>,
@@ -181,6 +183,7 @@ impl Loader {
             plugins: plugins::Merge::default(),
             pack: Vec::new(),
             agents: agents::Merge::default(),
+            resume: resume::ConfigResume::default(),
             notify: notify::Merge::default(),
             user_options: BTreeMap::new(),
             environment: Vec::new(),
@@ -205,6 +208,7 @@ impl Loader {
             plugins: self.plugins.resolved(),
             pack: self.pack,
             agents: self.agents.resolved(),
+            resume: self.resume,
             notify: self.notify.resolved(),
             user_options: self.user_options,
             environment: self.environment,
@@ -290,6 +294,7 @@ impl Loader {
                 "plugins" => self.plugins(&f, line, v.get_ref()),
                 "pack" => self.pack(&f, line, v.get_ref()),
                 "agents" => self.agents(&f, line, v.get_ref()),
+                "resume" => self.resume(&f, line, v.get_ref()),
                 "notify" => self.notify(&f, line, v.get_ref()),
                 "user-options" => self.user_options(&f, line, v.get_ref()),
                 "environment" => self.environment(&f, line, v.get_ref()),
@@ -392,6 +397,7 @@ impl Loader {
                         "plugins",
                         "pack",
                         "agents",
+                        "resume",
                         "notify",
                         "status.sources",
                         "user-options",
