@@ -30,6 +30,7 @@ The keys are tmux's, with a few of grofe's own. The prefix is `Ctrl-b`; after it
 | `u`, `U` | jump to or pick a [coding agent](agents.md) |
 | `:` | command prompt |
 | `Space` | the key menu: every binding, grouped |
+| `C-Space` | the [command palette](keys.md#the-command-palette): filter every key, command and Lua action |
 | `d` | detach |
 | `Q` | stop the server (asks first) |
 

@@ -639,6 +639,12 @@ pub struct KeyMenu {
     pub table: Option<String>,
 }
 
+/// `command-palette` (`-T table`): the command palette overlay.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommandPalette {
+    pub table: Option<String>,
+}
+
 /// `unbind-key` (`-n -T -a -q`, then a key unless `-a`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnbindKey {
@@ -1854,6 +1860,12 @@ pub enum Command {
     ChooseNotification,
     Notify(NotifyCmd),
     KeyMenu(KeyMenu),
+    CommandPalette(CommandPalette),
+    /// `action <name>` (grofe's own): runs the Lua action `grofe.action`
+    /// registered under `name`.
+    Action {
+        name: String,
+    },
     OpenUrl(OpenUrl),
     ListPorts(ListPorts),
     SetClientInfo(SetClientInfo),

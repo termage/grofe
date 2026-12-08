@@ -3,7 +3,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use super::{Row, active_pane, rows_for, slash_bound, visible};
 use crate::server::State;
 use crate::server::dispatch::options;
-use crate::server::listdraw::{self, fill, fit_text, put_text, width};
+use crate::server::listdraw::{self, draw_hint, fill, fit_text, put_text, width, with};
 use crate::server::listview::{self, ListState};
 use crate::server::pane::CellFlags;
 use crate::server::render::{Overlay, OverlayCtx, Screen};
@@ -21,7 +21,7 @@ const MIN_HEIGHT: usize = 8;
 /// The grouped view's hint; `C-f` is named when `/` runs a binding.
 fn hint(slash_bound: bool) -> String {
     let search = if slash_bound { "C-f" } else { "/" };
-    format!("type a key to run · {search} search · ↑↓ move · Esc close")
+    format!("type a key to run · {search} search · ↑↓ move · Esc close · C-Space palette")
 }
 const SEARCH_HINT: &str = "Enter run · ↑↓ move · Esc back";
 
@@ -128,11 +128,6 @@ fn head(mode: Style) -> Style {
         head.fg = mode.bg;
     }
     head
-}
-
-fn with(mut style: Style, flags: CellFlags) -> Style {
-    style.attrs |= flags;
-    style
 }
 
 /// What the menu shows.
@@ -296,26 +291,8 @@ fn draw_item(
     }
 }
 
-/// The dim key hint in the box's bottom edge.
-fn draw_hint(screen: &mut Screen, area: Rect, hint: &str) {
-    if area.cols <= 6 || area.rows <= 2 {
-        return;
-    }
-    let dim = with(Style::default(), CellFlags::DIM);
-    let hint = format!(" {} ", fit_text(hint, usize::from(area.cols) - 6));
-    let (x, y) = (usize::from(area.x) + 2, usize::from(area.y + area.rows) - 1);
-    put_text(
-        screen,
-        x,
-        y,
-        usize::from(area.x + area.cols) - 1,
-        &hint,
-        &dim,
-    );
-}
-
 /// The client's `mode-style`, from its active pane's options.
-fn mode_style(state: &State, client: ClientId) -> Style {
+pub(crate) fn mode_style(state: &State, client: ClientId) -> Style {
     let chain = state
         .clients
         .get(&client)

@@ -8,9 +8,10 @@ use std::time::Instant;
 
 mod draw;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use draw::KeyMenuOverlay;
+pub(crate) use draw::mode_style;
 use draw::{list_height, page_starts};
 
 use crate::server::State;
@@ -20,7 +21,7 @@ use crate::server::input::{
 };
 use crate::server::listview::{self, ListAction, ListState};
 use crate::server::prompt;
-use crate::types::{ClientId, InputModes};
+use crate::types::{ClientId, InputModes, SessionId};
 
 /// Group of a binding with none, listed last.
 const OTHER: &str = "other";
@@ -44,14 +45,14 @@ struct Menu {
 
 /// One listed binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Row {
-    key: Key,
+pub(super) struct Row {
+    pub(super) key: Key,
     group: String,
     /// The description, or the command when there is none.
-    label: String,
+    pub(super) label: String,
     /// The binding's commands, joined with `; `.
-    cmd: String,
-    described: bool,
+    pub(super) cmd: String,
+    pub(super) described: bool,
 }
 
 impl Row {
@@ -121,7 +122,11 @@ fn is_reserved(key: &Key) -> bool {
 /// The table's bindings by group, groups as [`sort_groups`] orders them.
 /// Mouse keys and `Any` are left out. `expand` turns a group or
 /// description format into text.
-fn build_rows(tables: &KeyTables, table: &str, expand: &dyn Fn(&str) -> String) -> Vec<Row> {
+pub(super) fn build_rows(
+    tables: &KeyTables,
+    table: &str,
+    expand: &dyn Fn(&str) -> String,
+) -> Vec<Row> {
     let mut groups: Vec<String> = Vec::new();
     let mut found: Vec<Row> = Vec::new();
     for key in tables.keys(table) {
@@ -322,35 +327,47 @@ impl InputHook for KeyMenuHook {
             }
             Step::Run(run) => {
                 close(state, client);
-                let modes = active_pane(state, session)
-                    .and_then(|p| state.model.panes.get(&p))
-                    .map(|p| p.handle.modes())
-                    .unwrap_or_default();
-                let State {
-                    clients, registry, ..
-                } = &mut *state;
-                let c = clients.get_mut(&client)?;
-                return Some(press(
-                    &mut c.keys,
-                    &registry.key_tables,
-                    &table,
-                    &run,
-                    &settings,
-                    &modes,
-                ));
+                return run_key(state, client, session, &table, &run);
             }
         }
         Some(Routed::Consumed)
     }
 }
 
-fn active_pane(state: &State, session: crate::types::SessionId) -> Option<crate::types::PaneId> {
+/// Presses `key` of `table` for `client` as the key tables would.
+pub(super) fn run_key(
+    state: &mut State,
+    client: ClientId,
+    session: SessionId,
+    table: &str,
+    key: &Key,
+) -> Option<Routed> {
+    let settings = clients::key_settings(&state.model, session);
+    let modes = active_pane(state, session)
+        .and_then(|p| state.model.panes.get(&p))
+        .map(|p| p.handle.modes())
+        .unwrap_or_default();
+    let State {
+        clients, registry, ..
+    } = &mut *state;
+    let c = clients.get_mut(&client)?;
+    Some(press(
+        &mut c.keys,
+        &registry.key_tables,
+        table,
+        key,
+        &settings,
+        &modes,
+    ))
+}
+
+fn active_pane(state: &State, session: SessionId) -> Option<crate::types::PaneId> {
     let model = &state.model;
     let window = model.sessions.get(&session)?.active;
     Some(model.windows.get(&window)?.active)
 }
 
-fn rows_for(state: &State, client: ClientId, table: &str) -> Vec<Row> {
+pub(super) fn rows_for(state: &State, client: ClientId, table: &str) -> Vec<Row> {
     let Some(c) = state.clients.get(&client) else {
         return Vec::new();
     };

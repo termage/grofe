@@ -186,6 +186,7 @@ const PREFIX_ROWS: &[(&str, &[&str], bool, &str)] = &[
     ("i", &["display-message"], false, "Display window information"),
     ("w", &["choose-tree", "-Zw"], false, "Choose a window from a list"),
     ("Space", &["key-menu", "-T", "prefix"], false, "Show the key menu"),
+    ("C-Space", &["command-palette"], false, "Open the command palette"),
     // grofe's own: tmux identity keeps `C` for customize-mode.
     ("C", &["settings"], false, "Open the settings menu"),
     ("M-Space", &["next-layout"], false, "Select next layout"),
@@ -261,7 +262,7 @@ pub(super) fn default_group(table: &str, cmds: &[Vec<String>]) -> &'static str {
         "switch-client" => "session",
         "new-scratchpad" | "toggle-scratchpad" | "choose-scratchpad" => "scratchpads",
         "settings" => "settings",
-        "key-menu" | "list-keys" => "help",
+        "key-menu" | "command-palette" | "list-keys" => "help",
         "confirm-before" if last == "kill-server" => "server",
         "display-message" => "window",
         "choose-tree" if word(1).ends_with('s') => "session",
@@ -356,6 +357,25 @@ search every binding by key, description, group and command. `/` searches
 too in a table where `/` is not bound; in the prefix table `/` is
 `Describe key binding`. `Enter` runs the selected row, `Escape` leaves search
 and then closes the menu.
+
+## The command palette
+
+`prefix C-Space` (`command-palette`) opens one list of every bound key, every
+grofe command and every [Lua action](lua.md#actions-in-the-command-palette).
+Typing filters it at once with the fuzzy matcher the key menu uses; matched
+characters are underlined. Each row shows its title, a tag (`key`, `cmd` or
+`action`) and, for a binding, its key (`prefix z`). Rows sort by match score; with an
+empty filter the 10 entries you ran last come first.
+
+- `Enter` runs the row: a binding runs its command, an action its Lua
+  function, a command that needs no arguments runs, and one that needs
+  arguments opens the `prefix :` prompt filled with the command and a space.
+- `Up`, `Down`, `C-p`, `C-n` and the mouse wheel move; `Escape` or `C-g` closes
+  the palette and runs nothing.
+- A command that a binding already runs is listed once, as the binding.
+- `command-palette -T <table>` lists only the bindings of that key table.
+- The key menu stays as it is: press a key to run it. Its footer names
+  `C-Space palette`.
 ",
     );
     for group in order {

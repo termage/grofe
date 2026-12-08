@@ -208,6 +208,30 @@ pub fn draw_frame(screen: &mut Screen, area: Rect, title: &str) -> bool {
     true
 }
 
+/// `style` with `flags` added.
+pub(crate) fn with(mut style: Style, flags: CellFlags) -> Style {
+    style.attrs |= flags;
+    style
+}
+
+/// The dim key hint in the box's bottom edge.
+pub(crate) fn draw_hint(screen: &mut Screen, area: Rect, hint: &str) {
+    if area.cols <= 6 || area.rows <= 2 {
+        return;
+    }
+    let dim = with(Style::default(), CellFlags::DIM);
+    let hint = format!(" {} ", fit_text(hint, usize::from(area.cols) - 6));
+    let (x, y) = (usize::from(area.x) + 2, usize::from(area.y + area.rows) - 1);
+    put_text(
+        screen,
+        x,
+        y,
+        usize::from(area.x + area.cols) - 1,
+        &hint,
+        &dim,
+    );
+}
+
 /// A list's query line in cells `x..end` of row `y`: `prompt` in its
 /// style, the query, and `placeholder` dimmed while the query is empty.
 pub fn query_line(

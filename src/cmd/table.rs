@@ -81,6 +81,13 @@ pub fn verb_name(name: &str) -> Option<&'static str> {
     find(name).map(|r| r.name)
 }
 
+/// Every verb a user can type, with the positionals its row needs.
+pub fn verbs() -> impl Iterator<Item = (&'static str, usize)> {
+    ROWS.iter()
+        .filter(|r| !r.name.starts_with("__"))
+        .map(|r| (r.name, r.min))
+}
+
 pub(super) static ROWS: &[Row] = &[
     row("has-session", "", "t:", 0, |f| {
         Ok(Command::HasSession(HasSession {
@@ -157,6 +164,12 @@ pub(super) static ROWS: &[Row] = &[
     row("key-menu", "", "T:", 0, |f| {
         Ok(Command::KeyMenu(KeyMenu { table: f.val('T') }))
     }),
+    row("command-palette", "", "T:", 0, |f| {
+        Ok(Command::CommandPalette(CommandPalette {
+            table: f.val('T'),
+        }))
+    }),
+    row("action", "", "", ANY, parse::action).raw(),
     row("kill-session", "", "t:aCg", 0, |f| {
         Ok(Command::KillSession(KillSession {
             target: f.target('t')?,

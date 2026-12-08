@@ -16,6 +16,7 @@ struct FakeHost {
     chooses: Vec<(ChooseJob, u32)>,
     inputs: Vec<(String, u32)>,
     notified: Vec<bool>,
+    actions: Vec<(String, String, u32, Vec<String>)>,
     /// The CPU time each host call (`run`, `choose`, `input`) burns.
     delay: Duration,
 }
@@ -49,6 +50,16 @@ impl Host for FakeHost {
     ) -> Result<(), String> {
         self.binds
             .push((table.into(), key.into(), id, desc, repeat));
+        Ok(())
+    }
+    fn action(
+        &mut self,
+        name: &str,
+        title: &str,
+        id: u32,
+        args: Vec<String>,
+    ) -> Result<(), String> {
+        self.actions.push((name.into(), title.into(), id, args));
         Ok(())
     }
     fn subscribe(&mut self, _: &str, id: u32, pane: Option<&str>) -> Result<(), String> {
@@ -265,6 +276,47 @@ fn test_bind_registers_and_returns_id() {
         h.binds,
         vec![("prefix".into(), "g".into(), 1, Some("Git".into()), false)]
     );
+}
+
+#[test]
+fn test_action_registers_with_title_and_args() {
+    let rt = rt();
+    let mut h = FakeHost::default();
+    let id: u32 = eval(
+        &rt,
+        &mut h,
+        "return grofe.action{name = 'deploy', title = 'Deploy staging', run = function() end, args = {'a', 'b'}}",
+    )
+    .unwrap();
+    assert_eq!(id, 1);
+    eval::<u32>(
+        &rt,
+        &mut h,
+        "return grofe.action{name = 'plain', run = function() end}",
+    )
+    .unwrap();
+    assert_eq!(
+        h.actions,
+        vec![
+            (
+                "deploy".into(),
+                "Deploy staging".into(),
+                1,
+                vec!["a".into(), "b".into()]
+            ),
+            ("plain".into(), "plain".into(), 2, vec![]),
+        ],
+        "a missing title is the name"
+    );
+}
+
+#[test]
+fn test_action_needs_a_name_and_a_function() {
+    let rt = rt();
+    let mut h = FakeHost::default();
+    assert!(eval::<u32>(&rt, &mut h, "return grofe.action{run = function() end}").is_err());
+    assert!(eval::<u32>(&rt, &mut h, "return grofe.action{name = 'x'}").is_err());
+    assert!(h.actions.is_empty());
 }
 
 #[test]
