@@ -32,6 +32,8 @@ side and let grofe keep track of them.
   several machines and their agents in one window.
 - **Scriptable.** Luau scripts and `grofe pack` plugins run inside a time
   and memory budget, and `grofe control` speaks JSON to anything else.
+- **Free and private.** Free and open source (Apache-2.0), no account,
+  nothing phones home. See [Privacy](docs/book/src/privacy.md).
 
 > grofe is an early preview. It is in daily use and passes a large tmux
 > compatibility suite, but expect rough edges and keep real tmux installed
