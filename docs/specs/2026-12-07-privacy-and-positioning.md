@@ -11,7 +11,7 @@
 
 ## Acceptance criteria
 
-- The book gains `docs/book/src/privacy.md`, linked from SUMMARY.md and the README.
+- The book gains a privacy page (book source `privacy.md`), linked from SUMMARY.md and the README.
 - It states: no telemetry, no analytics, no crash reporting, no account or licence checks.
 - It lists every outbound connection grofe can make, each with its trigger, found by an audit of the code (at least: `grofe -r host` ssh and the remote install of grofe on that host, any update or release check if one exists, pack/plugin installs from a URL, open-url handing a URL to the local browser). If the audit finds one not in this list, it is documented, not hidden.
 - It says programs run inside grofe are not covered.
