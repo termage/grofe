@@ -359,6 +359,10 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // grofe's own verb: run a command in a labelled pane, wait for it.
+        "pane" if dialect() == Dialect::Grofe => {
+            grofe::pane_cli::run(&globals.socket(), &rest[1..])
+        }
         // grofe's own verb: attach (starting a server when none runs) and
         // open the settings menu.
         "settings" if dialect() == Dialect::Grofe && rest.len() == 1 => {

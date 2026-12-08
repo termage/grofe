@@ -15,6 +15,7 @@ categories = ["command-line-utilities"]
 # What a build needs, and nothing else. The compat golden is compiled in.
 include = [
     "/src/**",
+    "/skills/**",
     "/tests/fixtures/compat/golden/list-commands.txt",
     "/Cargo.toml",
     "/Cargo.lock",
