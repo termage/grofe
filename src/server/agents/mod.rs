@@ -11,14 +11,14 @@ mod text;
 pub(crate) mod waiters;
 pub(crate) mod worktree;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Instant;
 
 use crate::server::resume::Binding;
 use crate::types::PaneId;
 
 pub(crate) use detect::Source;
-pub(crate) use rank::{Rank, rank};
+pub(crate) use rank::{Rank, rank, rank_of};
 pub(crate) use text::{sanitize, valid_kind, valid_session_id};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,15 @@ impl ReportState {
     }
 }
 
+/// What an OSC 7501 report carries besides a [`Report`]: the record it is for
+/// (`id`, `a/b`; empty for the pane's root record) and its decoration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Extra {
+    pub id: String,
+    pub progress: Option<u8>,
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub state: ReportState,
@@ -90,6 +99,45 @@ pub(crate) struct Agent {
     pub history: VecDeque<String>,
     /// What the state last came from; `None` for a record made by a scan.
     pub source: Option<Source>,
+    /// From the last OSC 7501 report of the root record.
+    pub progress: Option<u8>,
+    pub title: Option<String>,
+    /// The records OSC 7501 reports made under the root, by `id` path.
+    pub children: BTreeMap<String, Child>,
+}
+
+/// A record under a pane's root record (an OSC 7501 report with an `id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Child {
+    pub state: AgentState,
+    pub blocked: Option<String>,
+    pub msg: Option<String>,
+    pub title: Option<String>,
+    pub progress: Option<u8>,
+    pub since: Instant,
+    pub unseen: bool,
+}
+
+impl Child {
+    /// What a list shows for the record: its title, else its `id`.
+    pub(crate) fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.title.as_deref().unwrap_or(id)
+    }
+}
+
+/// `text` followed by the progress as `NN%`, when there is one.
+pub(crate) fn with_progress(text: String, progress: Option<u8>) -> String {
+    match progress {
+        Some(p) => format!("{text} {p}%"),
+        None => text,
+    }
+}
+
+/// The most records a pane keeps, its root included.
+const MAX_RECORDS: usize = 256;
+
+fn is_running(state: AgentState) -> bool {
+    matches!(state, AgentState::Working | AgentState::Blocked)
 }
 
 impl Agent {
@@ -107,6 +155,9 @@ impl Agent {
             binding,
             history: VecDeque::new(),
             source: None,
+            progress: None,
+            title: None,
+            children: BTreeMap::new(),
         }
     }
 }
@@ -267,11 +318,140 @@ impl Agents {
         })
     }
 
-    /// Clear `unseen`. True when it was set.
+    /// Clear `unseen` on every record of the pane. True when any was set.
     pub(crate) fn mark_seen(&mut self, pane: PaneId) -> bool {
-        self.map
-            .get_mut(&pane)
-            .is_some_and(|a| std::mem::take(&mut a.unseen))
+        self.map.get_mut(&pane).is_some_and(|a| {
+            let kids = a.children.values_mut();
+            let any = kids.fold(false, |any, c| std::mem::take(&mut c.unseen) | any);
+            std::mem::take(&mut a.unseen) | any
+        })
+    }
+
+    /// Replace the root's progress and title with what a report carried.
+    /// True when they changed.
+    pub(crate) fn decorate(&mut self, pane: PaneId, x: &Extra) -> bool {
+        let Some(a) = self.map.get_mut(&pane) else {
+            return false;
+        };
+        let changed = (a.progress, &a.title) != (x.progress, &x.title);
+        a.progress = x.progress;
+        a.title.clone_from(&x.title);
+        changed
+    }
+
+    /// Apply a report for the child record `x.id` (never the root) of a pane
+    /// that has a root record: the record is replaced whole, `clear` removes
+    /// it and its descendants, and a pane at [`MAX_RECORDS`] drops a new one.
+    pub(crate) fn apply_child(
+        &mut self,
+        pane: PaneId,
+        r: &Report,
+        x: &Extra,
+        seen: bool,
+        now: Instant,
+    ) -> Option<Change> {
+        let a = self.map.get_mut(&pane)?;
+        let kind = a.kind.clone();
+        let change = |old, new, msg| Change {
+            old,
+            new,
+            kind: kind.clone(),
+            session_changed: false,
+            msg,
+        };
+        let ReportState::Set(state) = r.state else {
+            let old = a.children.remove(&x.id)?.state;
+            let below = format!("{}/", x.id);
+            a.children.retain(|id, _| !id.starts_with(&below));
+            return Some(change(Some(old), None, None));
+        };
+        let prev = a.children.get(&x.id);
+        if prev.is_none() && a.children.len() + 1 >= MAX_RECORDS {
+            return None;
+        }
+        let moved = prev.is_none_or(|p| p.state != state);
+        let msg = r.msg.as_deref().map(sanitize);
+        let next = Child {
+            state,
+            blocked: r.blocked.clone().filter(|_| state == AgentState::Blocked),
+            msg: msg.clone(),
+            title: x.title.clone(),
+            progress: x.progress,
+            since: prev.filter(|_| !moved).map_or(now, |p| p.since),
+            unseen: match state {
+                AgentState::Working | AgentState::Idle => false,
+                _ if moved => !seen,
+                _ => prev.is_some_and(|p| p.unseen),
+            },
+        };
+        let old = prev.map(|p| p.state);
+        let changed = prev != Some(&next);
+        a.children.insert(x.id.clone(), next);
+        changed.then(|| change(old, Some(state), msg))
+    }
+
+    /// A new prompt or the foreground process's exit: drop the pane's
+    /// `working` and `blocked` records. A root OSC 7501 made goes too when it
+    /// is `idle` or running and nothing is left under it; a running one with
+    /// children falls back to `idle`. Each drop is returned with its `id` and
+    /// the change it makes.
+    pub(crate) fn drop_running(&mut self, pane: PaneId) -> Vec<(String, Change)> {
+        let Some(a) = self.map.get_mut(&pane) else {
+            return Vec::new();
+        };
+        let kind = a.kind.clone();
+        let gone = |old, new| Change {
+            old: Some(old),
+            new,
+            kind: kind.clone(),
+            session_changed: false,
+            msg: None,
+        };
+        let mut dropped = Vec::new();
+        a.children.retain(|id, c| {
+            let keep = !is_running(c.state);
+            if !keep {
+                dropped.push((id.clone(), gone(c.state, None)));
+            }
+            keep
+        });
+        if a.source != Some(Source::Osc) {
+            return dropped;
+        }
+        // ponytail: the record loses its binding, so a later report on a
+        // surviving root is not swept when its own process exits.
+        a.binding = None;
+        let (old, bare) = (a.state, a.children.is_empty());
+        if bare && (is_running(old) || old == AgentState::Idle) {
+            self.remove(pane);
+            dropped.push((String::new(), gone(old, None)));
+        } else if is_running(old) {
+            (a.state, a.blocked, a.msg) = (AgentState::Idle, None, None);
+            (a.progress, a.title) = (None, None);
+            dropped.push((String::new(), gone(old, Some(AgentState::Idle))));
+        }
+        dropped
+    }
+
+    /// The progress and title of the pane's record `id` (`""` is the root).
+    pub(crate) fn decoration(&self, pane: PaneId, id: &str) -> (Option<u8>, Option<String>) {
+        let Some(a) = self.map.get(&pane) else {
+            return (None, None);
+        };
+        match a.children.get(id) {
+            Some(c) => (c.progress, c.title.clone()),
+            None if id.is_empty() => (a.progress, a.title.clone()),
+            None => (None, None),
+        }
+    }
+
+    /// The pane's records, root first: its id (`""` for the root) and, for a
+    /// child, the record.
+    pub(crate) fn records(&self, pane: PaneId) -> Vec<(String, Option<&Child>)> {
+        self.map.get(&pane).map_or_else(Vec::new, |a| {
+            let kids = a.children.iter().map(|(id, c)| (id.clone(), Some(c)));
+            std::iter::once((String::new(), None)).chain(kids).collect()
+        })
     }
 
     /// Bell or OSC 9/777 on a pane that never reported (spec §3.3). True when
@@ -433,28 +613,32 @@ mod tests {
 
     /// Spec §2.7 at the store: an OSC 7501 `msg` (base64) and an OSC 9/777
     /// text are sanitised like a CLI `--msg`; an OSC 7501 `app` that is not
-    /// a kind name is dropped.
+    /// a kind name is dropped, and a `msg` with a control character is too.
     #[test]
     fn osc_texts_are_sanitised_when_stored() {
         use base64::Engine as _;
+        let encode = |s| base64::engine::general_purpose::STANDARD.encode(s);
         let evil = "A\x1b[31m\x07\u{85}B#(touch X)##[range=user|x]";
         let want = "A[31mB_(touch X)####[range=user|x]";
-        let body = format!(
-            "state=blocked:msg={}:app=a b",
-            base64::engine::general_purpose::STANDARD.encode(evil)
-        );
-        let Some(osc::Osc7501::Report {
-            state, msg, app, ..
-        }) = osc::parse(body.as_bytes())
-        else {
-            panic!("a report");
+        let osc_msg = |text| {
+            let body = format!("state=blocked:msg={}:app=a b", encode(text));
+            let Some(osc::Osc7501::Report {
+                state, msg, app, ..
+            }) = osc::parse(body.as_bytes())
+            else {
+                panic!("a report");
+            };
+            assert_eq!(app, None);
+            (state, msg)
         };
-        assert_eq!(app, None);
+        assert_eq!(osc_msg(evil).1, None);
+        let (state, msg) = osc_msg("AB#(touch X)##[range=user|x]");
         let mut r = report(state, 1);
         r.msg = msg;
         let mut ag = Agents::default();
         ag.apply(P, r, false, Instant::now());
-        assert_eq!(ag.get(P).and_then(|a| a.msg.as_deref()), Some(want));
+        let stored = ag.get(P).and_then(|a| a.msg.as_deref());
+        assert_eq!(stored, Some("AB_(touch X)####[range=user|x]"));
 
         let mut ag = Agents::default();
         ag.ensure(P, "claude", None, Instant::now());
@@ -519,5 +703,215 @@ mod tests {
             (c.msg, ag.get(P).unwrap().msg.as_deref()),
             (None, Some("X"))
         );
+    }
+
+    fn child(id: &str, progress: Option<u8>, title: Option<&str>) -> Extra {
+        Extra {
+            id: id.into(),
+            progress,
+            title: title.map(String::from),
+        }
+    }
+
+    /// A pane with a root record and the child `id` in `state`.
+    fn with_child(id: &str, state: AgentState) -> (Agents, Instant) {
+        let (mut ag, now) = with(AgentState::Working, 1);
+        let x = child(id, None, None);
+        ag.apply_child(P, &set(state, 2), &x, true, now);
+        (ag, now)
+    }
+
+    fn ids(ag: &Agents) -> Vec<String> {
+        ag.records(P).into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_child_is_replaced_whole_by_each_report() {
+        let (mut ag, now) = with(AgentState::Working, 1);
+        let x = child("a/b", Some(40), Some("build"));
+        let c = ag.apply_child(P, &set(AgentState::Working, 2), &x, true, now);
+        assert_eq!(
+            c.map(|c| (c.old, c.new)),
+            Some((None, Some(AgentState::Working)))
+        );
+        let got = &ag.get(P).unwrap().children["a/b"];
+        assert_eq!(
+            (got.progress, got.title.as_deref()),
+            (Some(40), Some("build"))
+        );
+        let c = ag.apply_child(
+            P,
+            &set(AgentState::Working, 3),
+            &child("a/b", None, None),
+            true,
+            now,
+        );
+        assert!(c.is_some(), "the lost progress and title are a change");
+        let got = &ag.get(P).unwrap().children["a/b"];
+        assert_eq!((got.progress, got.title.clone()), (None, None));
+        assert_eq!(
+            ag.apply_child(
+                P,
+                &set(AgentState::Working, 4),
+                &child("a/b", None, None),
+                true,
+                now
+            ),
+            None
+        );
+        assert_eq!(ids(&ag), ["", "a/b"]);
+    }
+
+    #[test]
+    fn clearing_a_record_removes_its_children_too() {
+        let (mut ag, now) = with_child("a", AgentState::Working);
+        ag.apply_child(
+            P,
+            &set(AgentState::Working, 3),
+            &child("a/b", None, None),
+            true,
+            now,
+        );
+        ag.apply_child(
+            P,
+            &set(AgentState::Working, 3),
+            &child("ab", None, None),
+            true,
+            now,
+        );
+        let clear = report(ReportState::Clear, 4);
+        let c = ag.apply_child(P, &clear, &child("a", None, None), true, now);
+        assert_eq!(
+            c.map(|c| (c.old, c.new)),
+            Some((Some(AgentState::Working), None))
+        );
+        assert_eq!(ids(&ag), ["", "ab"]);
+        assert_eq!(
+            ag.apply_child(P, &clear, &child("a", None, None), true, now),
+            None
+        );
+    }
+
+    #[test]
+    fn a_pane_keeps_at_most_256_records() {
+        let (mut ag, now) = with(AgentState::Working, 1);
+        for n in 0..300 {
+            ag.apply_child(
+                P,
+                &set(AgentState::Idle, 2),
+                &child(&format!("c{n}"), None, None),
+                true,
+                now,
+            );
+        }
+        assert_eq!(ids(&ag).len(), 256);
+        // An existing record can still be replaced, and room comes back.
+        let x = child("c0", None, None);
+        assert!(
+            ag.apply_child(P, &set(AgentState::Working, 3), &x, true, now)
+                .is_some()
+        );
+        ag.apply_child(P, &report(ReportState::Clear, 4), &x, true, now);
+        let y = child("new", None, None);
+        assert!(
+            ag.apply_child(P, &set(AgentState::Idle, 5), &y, true, now)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_root_is_decorated_and_redecorated() {
+        let (mut ag, _) = with(AgentState::Working, 1);
+        assert!(ag.decorate(P, &child("", Some(5), Some("t"))));
+        assert!(!ag.decorate(P, &child("", Some(5), Some("t"))));
+        let a = ag.get(P).unwrap();
+        assert_eq!((a.progress, a.title.as_deref()), (Some(5), Some("t")));
+        assert!(ag.decorate(P, &child("", None, None)));
+        assert_eq!(ag.get(P).unwrap().title, None);
+    }
+
+    #[test]
+    fn the_pane_ranks_as_its_most_urgent_record() {
+        let (mut ag, _) = with_child("a", AgentState::Blocked);
+        assert_eq!(rank(ag.get(P).unwrap()), Rank::Blocked);
+        let (ag2, _) = with_child("a", AgentState::Error);
+        assert_eq!(rank(ag2.get(P).unwrap()), Rank::Error);
+        ag.remove(P);
+        let now = Instant::now();
+        // A child that finished unseen outranks a working root; once seen it does not.
+        ag.apply(P, set(AgentState::Working, 1), true, now);
+        ag.apply_child(
+            P,
+            &set(AgentState::Done, 2),
+            &child("a", None, None),
+            false,
+            now,
+        );
+        assert_eq!(rank(ag.get(P).unwrap()), Rank::Unseen);
+        assert!(ag.mark_seen(P));
+        assert_eq!(rank(ag.get(P).unwrap()), Rank::Working);
+    }
+
+    #[test]
+    fn a_new_prompt_drops_working_and_blocked_records_only() {
+        let (mut ag, now) = with_child("run", AgentState::Working);
+        ag.set_source(P, Source::Osc);
+        for (id, st) in [
+            ("wait", AgentState::Blocked),
+            ("ok", AgentState::Done),
+            ("bad", AgentState::Error),
+        ] {
+            ag.apply_child(P, &set(st, 3), &child(id, None, None), true, now);
+        }
+        let dropped = ag.drop_running(P);
+        let mut gone: Vec<_> = dropped.iter().map(|(id, c)| (id.as_str(), c.new)).collect();
+        gone.sort_by_key(|g| g.0);
+        assert_eq!(
+            gone,
+            [("", Some(AgentState::Idle)), ("run", None), ("wait", None)]
+        );
+        assert_eq!(ids(&ag), ["", "bad", "ok"]);
+        // Nothing running is left: nothing more to drop.
+        assert!(ag.drop_running(P).is_empty());
+    }
+
+    #[test]
+    fn an_idle_root_with_nothing_under_it_goes_with_the_last_child() {
+        let (mut ag, now) = with(AgentState::Idle, 1);
+        ag.set_source(P, Source::Osc);
+        ag.apply_child(
+            P,
+            &set(AgentState::Working, 2),
+            &child("a", None, None),
+            true,
+            now,
+        );
+        assert_eq!(ag.drop_running(P).len(), 2);
+        assert!(ag.get(P).is_none());
+        let (mut ag, _) = with(AgentState::Done, 1);
+        ag.set_source(P, Source::Osc);
+        assert!(ag.drop_running(P).is_empty());
+        assert!(ag.get(P).is_some());
+    }
+
+    #[test]
+    fn a_dropped_root_with_nothing_left_takes_the_record_with_it() {
+        let (mut ag, _) = with(AgentState::Working, 1);
+        ag.set_source(P, Source::Osc);
+        let gone = ag.drop_running(P);
+        assert_eq!(
+            gone.iter()
+                .map(|(id, c)| (id.as_str(), c.new))
+                .collect::<Vec<_>>(),
+            [("", None)]
+        );
+        assert!(ag.get(P).is_none());
+    }
+
+    #[test]
+    fn a_root_that_did_not_come_from_osc_stays() {
+        let (mut ag, _) = with(AgentState::Working, 1);
+        assert!(ag.drop_running(P).is_empty());
+        assert_eq!(ag.get(P).unwrap().state, AgentState::Working);
     }
 }

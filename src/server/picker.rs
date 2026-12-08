@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::agents::worktree::{self, Block};
-use super::agents::{Agent, rank};
+use super::agents::{Rank, rank, rank_of, with_progress};
 use super::clients;
 use super::dispatch::agent;
 use super::input::{Input, InputHook, Routed};
@@ -152,9 +152,8 @@ fn age(since: Instant) -> String {
     }
 }
 
-fn glyph(a: &Agent) -> &'static str {
-    use super::agents::Rank;
-    match rank(a) {
+fn glyph(r: Rank) -> &'static str {
+    match r {
         Rank::Blocked => "⏸",
         Rank::Error => "✗",
         Rank::Unseen => "✓",
@@ -204,6 +203,37 @@ fn regroup(
     (panes, cols)
 }
 
+/// A row under each pane's own for every OSC 7501 child record it has.
+fn with_children(
+    state: &State,
+    (panes, cols): (Vec<Option<PaneId>>, Vec<Vec<String>>),
+) -> (Vec<Option<PaneId>>, Vec<Vec<String>>) {
+    let (mut all_panes, mut all_cols) = (Vec::new(), Vec::new());
+    for (pane, row) in panes.into_iter().zip(cols) {
+        all_panes.push(pane);
+        all_cols.push(row);
+        for (id, child) in pane.map_or_else(Vec::new, |p| state.agents.records(p)) {
+            let Some(c) = child else {
+                continue;
+            };
+            let r = rank_of(c.state, c.unseen);
+            all_panes.push(pane);
+            all_cols.push(vec![
+                with_progress(format!("{} {}", glyph(r), r.as_str()), c.progress),
+                age(c.since),
+                format!("  {}", c.name(&id)),
+                String::new(),
+                c.blocked
+                    .clone()
+                    .or_else(|| c.msg.clone())
+                    .unwrap_or_default(),
+                String::new(),
+            ]);
+        }
+    }
+    (all_panes, all_cols)
+}
+
 fn view(state: &State, query: &str) -> View {
     let mut found = Vec::new();
     let mut found_cols = Vec::new();
@@ -216,7 +246,10 @@ fn view(state: &State, query: &str) -> View {
         };
         found.push(pane);
         found_cols.push(vec![
-            format!("{} {}", glyph(a), rank(a).as_str()),
+            with_progress(
+                format!("{} {}", glyph(rank(a)), rank(a).as_str()),
+                a.progress,
+            ),
             age(a.since),
             agent::pane_label(state, pane),
             a.kind.clone().unwrap_or_default(),
@@ -236,7 +269,7 @@ fn view(state: &State, query: &str) -> View {
             visible: vec![0],
         };
     }
-    let (panes, cols) = regroup(state, &found, found_cols);
+    let (panes, cols) = with_children(state, regroup(state, &found, found_cols));
     // A header has no text, so a query matches none.
     let texts: Vec<String> = cols
         .iter()
@@ -542,6 +575,30 @@ mod tests {
             .map(|r| r.iter().map(|c| c.c).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// A child record is a row under its pane's, with its title, state and
+    /// progress; the root's own progress shows on its row.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn child_records_are_rows_under_their_pane() {
+        use crate::server::agents::Extra;
+        let (mut state, client, p1, _p2, _out) = setup();
+        let at = |id: &str, progress, title: Option<&str>| Extra {
+            id: id.into(),
+            progress,
+            title: title.map(String::from),
+        };
+        state.agents.decorate(p1, &at("", Some(9), None));
+        let r = report(AgentState::Working, None);
+        let x = at("build", Some(42), Some("Build"));
+        state.agents.apply_child(p1, &r, &x, true, Instant::now());
+        open(&mut state, client).expect("open");
+        let text = screen_text(&state, client);
+        let line = |word: &str| text.lines().position(|l| l.contains(word));
+        let (root, child) = (line("blocked 9%"), line("working 42%"));
+        assert!(root.is_some() && child > root, "{text}");
+        assert!(text.lines().nth(child.unwrap()).unwrap().contains("Build"));
+        assert_eq!(selected_pane(&state, client), Some(p1));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

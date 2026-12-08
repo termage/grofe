@@ -1,0 +1,169 @@
+//! Program Status Protocol 0.4 (OSC 7501), as a pane's program speaks it:
+//! child records under the pane's root, their drop on a new prompt or the
+//! foreground process's exit, the record cap, attention and the tmux wrapper.
+//! Docs: docs/specs/2026-12-07-program-status.md.
+
+mod common;
+
+use std::time::Duration;
+
+use common::{PROMPT, TestServer};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Fx {
+    srv: TestServer,
+}
+
+impl Fx {
+    fn new() -> Fx {
+        let srv = TestServer::start();
+        srv.cmd(&["new-session", "-d", "-s", "main", "-x", "120", "-y", "30"])
+            .expect("new-session");
+        let f = Fx { srv };
+        f.srv
+            .wait_for(
+                || {
+                    (f.srv.capture("main").lines())
+                        .any(|l| l.trim_end().ends_with(PROMPT.trim_end()))
+                },
+                WAIT,
+            )
+            .expect("shell prompt");
+        f
+    }
+
+    fn type_line(&self, line: &str) {
+        for keys in [&["-l", line][..], &["Enter"][..]] {
+            let mut argv = vec!["send-keys", "-t", "main"];
+            argv.extend(keys);
+            self.srv.cmd(&argv).expect("send-keys");
+        }
+    }
+
+    /// The shell prints each body as one OSC 7501 report.
+    fn report(&self, bodies: &[&str]) {
+        let args: Vec<String> = bodies.iter().map(|b| format!("'{b}'")).collect();
+        self.type_line(&format!(
+            "for b in {}; do printf '\\033]7501;%s\\033\\\\' \"$b\"; done",
+            args.join(" ")
+        ));
+    }
+
+    /// One line per record, `format` expanded for each.
+    fn records(&self, format: &str) -> Vec<String> {
+        let out = self.srv.cmd(&["agent", "list", "-F", format]);
+        out.unwrap_or_default().lines().map(String::from).collect()
+    }
+
+    fn wait_records(&self, format: &str, want: &[&str]) {
+        self.srv
+            .wait_for(|| self.records(format) == want, WAIT)
+            .unwrap_or_else(|e| panic!("{e}: wanted {want:?}, got {:?}", self.records(format)));
+    }
+
+    /// Waits until everything printed so far is applied: the root's title
+    /// becomes a marker the pane prints last.
+    fn settle(&self) {
+        self.report(&[&format!("state=idle:title={}", b64("settled"))]);
+        self.srv
+            .wait_for(
+                || {
+                    self.records("#{agent_title}")
+                        .first()
+                        .is_some_and(|t| t == "settled")
+                },
+                WAIT,
+            )
+            .expect("settled");
+    }
+}
+
+fn b64(text: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
+#[test]
+fn status_child_records() {
+    let f = Fx::new();
+    let title = format!(
+        "state=working:id=build/test:progress=42:title={}",
+        b64("Tests")
+    );
+    f.report(&[
+        "state=working:id=build",
+        &title,
+        "state=blocked:kind=auth:id=lint",
+    ]);
+    f.wait_records("#{agent_id}", &["", "build", "build/test", "lint"]);
+    f.wait_records(
+        "#{agent_state}|#{agent_progress}|#{agent_title}",
+        &["idle||", "working||", "working|42|Tests", "blocked||"],
+    );
+}
+
+#[test]
+fn status_clear_removes_children() {
+    let f = Fx::new();
+    f.report(&[
+        "state=working:id=a",
+        "state=working:id=a/b",
+        "state=idle:id=ab",
+    ]);
+    f.wait_records("#{agent_id}", &["", "a", "a/b", "ab"]);
+    f.report(&["state=clear:id=a"]);
+    f.wait_records("#{agent_id}", &["", "ab"]);
+}
+
+#[test]
+fn status_drop_on_prompt() {
+    let f = Fx::new();
+    f.report(&[
+        "state=working:id=run",
+        "state=done:id=ok",
+        "state=blocked:id=ask",
+    ]);
+    f.wait_records("#{agent_id}", &["", "ask", "ok", "run"]);
+    f.type_line(r"printf '\033]133;A\033\\'");
+    f.wait_records("#{agent_id}:#{agent_state}", &[":idle", "ok:done"]);
+}
+
+#[test]
+fn status_drop_on_exit() {
+    let f = Fx::new();
+    f.type_line(r#"sh -c 'printf "\033]7501;state=working:id=job\033\\\\"; sleep 1; exit 0'"#);
+    f.wait_records("#{agent_id}", &["", "job"]);
+    f.wait_records("#{agent_id}", &[]);
+}
+
+#[test]
+fn status_record_cap() {
+    let f = Fx::new();
+    f.type_line(
+        r"i=0; while [ $i -lt 257 ]; do printf '\033]7501;state=idle:id=c%d\033\\' $i; i=$((i+1)); done",
+    );
+    f.srv
+        .wait_for(|| f.records("#{agent_id}").len() >= 256, WAIT)
+        .expect("records");
+    f.settle();
+    assert_eq!(f.records("#{agent_id}").len(), 256);
+}
+
+#[test]
+fn status_attention_order() {
+    let f = Fx::new();
+    f.report(&["state=working", "state=blocked:id=ask"]);
+    f.wait_records("#{agent_attention}", &["1", "1"]);
+    let out = f.srv.cmd(&["agent", "next"]).expect("agent next");
+    assert!(!out.contains("no agent needs you"), "{out}");
+    f.report(&["state=clear:id=ask"]);
+    f.wait_records("#{agent_attention}", &["0"]);
+}
+
+#[test]
+fn status_tmux_wrapped() {
+    let f = Fx::new();
+    f.type_line(r"printf '\033Ptmux;\033\033]7501;state=working:id=w\033\033\\\033\\'");
+    f.wait_records("#{agent_id}:#{agent_state}", &[":idle", "w:working"]);
+}

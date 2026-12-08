@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::cmd::{FormatVars, expand};
 use crate::config::Resolved;
 use crate::protocol::ClientCtx;
-use crate::server::agents::{AgentState, Change, Report, ReportState, Source, kinds};
+use crate::server::agents::{AgentState, Change, Extra, Report, ReportState, Source, kinds};
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::server::notify::{Raised, desktop};
 use crate::server::resume::Binding;
@@ -50,35 +50,57 @@ pub(crate) fn is_seen(state: &State, pane: PaneId) -> bool {
 /// foreground process, raises `agent-changed`, redraws, and sets the pane's
 /// resume when the session id changed.
 pub(crate) fn apply(state: &mut State, pane: PaneId, r: Report) {
-    apply_from(state, pane, r, Source::Report);
+    apply_from(state, pane, r, Source::Report, None);
 }
 
-/// [`apply`] for a report that came from an OSC sequence.
-pub(crate) fn apply_osc(state: &mut State, pane: PaneId, r: Report) {
-    apply_from(state, pane, r, Source::Osc);
+/// [`apply`] for a report that came from an OSC 7501 sequence: for the
+/// pane's root record, or for the child record `x.id` names.
+pub(crate) fn apply_osc(state: &mut State, pane: PaneId, r: Report, x: Extra) {
+    if x.id.is_empty() {
+        apply_from(state, pane, r, Source::Osc, Some(&x));
+    } else {
+        apply_child(state, pane, &r, &x);
+    }
 }
 
-/// [`apply`] for a report that came from `source`.
-pub(crate) fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source) {
+/// Makes sure `pane` has a live record of `kind`, bound to its foreground
+/// process. True when it was just made.
+fn ensure_record(state: &mut State, pane: PaneId, kind: &str, now: Instant) -> bool {
+    let missing = state
+        .agents
+        .get(pane)
+        .is_none_or(|a| a.binding.is_some_and(|b| !b.alive()));
+    if missing {
+        let binding = foreground_binding(state, pane);
+        state.agents.ensure(pane, kind, binding, now);
+        resume::watch(state);
+    }
+    missing
+}
+
+/// The change a record that was just made is announced as.
+fn created(state: &State, pane: PaneId) -> Option<Change> {
+    state.agents.get(pane).map(|a| Change {
+        old: None,
+        new: Some(a.state),
+        kind: a.kind.clone(),
+        session_changed: false,
+        msg: None,
+    })
+}
+
+/// [`apply`] for a report that came from `source`; `x` is what an OSC 7501
+/// report adds for the root record.
+fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Option<&Extra>) {
     if !state.agents_enabled || !state.model.panes.contains_key(&pane) {
         return;
     }
     let now = Instant::now();
-    // A record whose process is gone is replaced, not updated (spec §2.3).
-    let created = r.state != ReportState::Clear
-        && state
-            .agents
-            .get(pane)
-            .is_none_or(|a| a.binding.is_some_and(|b| !b.alive()));
-    if created {
-        let binding = foreground_binding(state, pane);
-        let kind = r.kind.clone().unwrap_or_default();
-        state.agents.ensure(pane, &kind, binding, now);
-    }
+    let made = r.state != ReportState::Clear
+        && ensure_record(state, pane, r.kind.as_deref().unwrap_or_default(), now);
+    let decorated = x.is_some_and(|x| state.agents.decorate(pane, x));
     let seen = is_seen(state, pane);
     let before = state.agents.get(pane).map(|a| (a.state, a.since));
-    // A report that is not late marks the record reported, so it names the
-    // source even when it changes nothing, if the record was not reported yet.
     let first = state
         .agents
         .get(pane)
@@ -87,25 +109,82 @@ pub(crate) fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Sou
     if change.is_some() || first {
         state.agents.set_source(pane, source);
     }
-    // A record this report made had no state before it.
-    let change = match (change, created) {
+    let change = match (change, made) {
         (Some(c), true) => Some(Change { old: None, ..c }),
-        (None, true) => state.agents.get(pane).map(|a| Change {
-            old: None,
-            new: Some(a.state),
-            kind: a.kind.clone(),
-            session_changed: false,
-            msg: None,
-        }),
+        (None, true) => created(state, pane),
         (c, false) => c,
     };
     let Some(change) = change else {
+        if decorated {
+            redecorated(state, pane);
+        }
         return;
     };
     if change.session_changed && change.new.is_some() {
         set_resume(state, pane);
     }
     announce(state, pane, &change, before, now);
+}
+
+/// The root's progress or title changed and nothing else did: the event and
+/// a redraw, with no hook and no notification.
+fn redecorated(state: &mut State, pane: PaneId) {
+    let Some(a) = state.agents.get(pane) else {
+        return;
+    };
+    let change = Change {
+        old: Some(a.state),
+        new: Some(a.state),
+        kind: a.kind.clone(),
+        session_changed: false,
+        msg: None,
+    };
+    events::emit_agent_event(state, pane, "", &change);
+    clients::mark_all_dirty(state);
+}
+
+/// A report for the child record `x.id`: the pane gets a root record when it
+/// has none. Only the event and a redraw follow, no hook and no notification.
+fn apply_child(state: &mut State, pane: PaneId, r: &Report, x: &Extra) {
+    if !state.agents_enabled || !state.model.panes.contains_key(&pane) {
+        return;
+    }
+    let now = Instant::now();
+    if r.state != ReportState::Clear
+        && ensure_record(state, pane, r.kind.as_deref().unwrap_or_default(), now)
+    {
+        state.agents.set_source(pane, Source::Osc);
+        if let Some(change) = created(state, pane) {
+            announce(state, pane, &change, None, now);
+        }
+    }
+    let seen = is_seen(state, pane);
+    if let Some(change) = state.agents.apply_child(pane, r, x, seen, now) {
+        events::emit_agent_event(state, pane, &x.id, &change);
+        clients::mark_all_dirty(state);
+    }
+}
+
+/// A new prompt on `pane`: its `working` and `blocked` records are dropped.
+pub(crate) fn prompt(state: &mut State, pane: PaneId) {
+    let dropped = state.agents.drop_running(pane);
+    dropped_records(state, pane, dropped);
+}
+
+/// Announces records [`Agents::drop_running`] dropped: each as an
+/// `agent-changed`, then a redraw.
+pub(crate) fn dropped_records(state: &mut State, pane: PaneId, dropped: Vec<(String, Change)>) {
+    if dropped.is_empty() {
+        return;
+    }
+    for (id, change) in &dropped {
+        if id.is_empty() {
+            events::emit_agent_changed(state, pane, change);
+        } else {
+            events::emit_agent_event(state, pane, id, change);
+        }
+    }
+    clients::mark_all_dirty(state);
 }
 
 /// Raises `agent-changed`, offers the change to the notification store and

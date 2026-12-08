@@ -5,7 +5,7 @@
 use super::{Row, State, jobs};
 use crate::cmd::expand;
 use crate::server::agents::worktree::{self, Block};
-use crate::server::agents::{Rank, rank};
+use crate::server::agents::{Child, Rank, rank, rank_of, with_progress};
 use crate::server::dispatch::agent;
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::types::{ClientId, PaneId};
@@ -14,6 +14,14 @@ use crate::types::{ClientId, PaneId};
 pub(super) struct Header {
     pub rank: Rank,
     pub agents: usize,
+}
+
+/// What a child record's entry shows: its state, its name line (after the
+/// glyph) and its detail line.
+pub(super) struct ChildLine {
+    pub rank: Rank,
+    pub name: String,
+    pub detail: String,
 }
 
 /// Position of `r` in the roll-up: lower is more urgent. A done agent that
@@ -63,6 +71,15 @@ pub(super) fn entry(h: &Header, row: &Row) -> (Rank, String, String) {
     (h.rank, format!(" {} · {word}", row.label), count)
 }
 
+/// A child's state, then what it is blocked on or last said.
+fn child_text(c: &Child) -> String {
+    let state = c.state.as_str();
+    match c.blocked.as_deref().or(c.msg.as_deref()) {
+        Some(what) => format!("{state}: {what}"),
+        None => state.to_string(),
+    }
+}
+
 fn field(state: &State, pane: PaneId, format: &str) -> String {
     let vars = FormatCtx::new(&state.model, pane);
     expand(format, &ServerVars::fresh(state, pane, &vars))
@@ -84,6 +101,7 @@ fn header(state: &State, label: String, panes: impl Iterator<Item = PaneId>) -> 
             rank: most_urgent(panes.iter().filter_map(|p| state.agents.get(*p)).map(rank)),
             agents: panes.len(),
         }),
+        child: None,
     }
 }
 
@@ -157,17 +175,36 @@ fn entries<'a>(
     } else {
         format!("{}:", s.name)
     };
-    s.panes.iter().map(move |&pane| {
+    s.panes.iter().flat_map(move |&pane| {
         let window = agent::pane_format(state, pane, "agent-sidebar-format");
         let label = match branch {
             Some(b) => format!("{b} · {window}"),
             None => format!("{prefix}{window}"),
         };
-        Row {
+        let root = Row {
             pane: Some(pane),
             label,
             header: None,
-        }
+            child: None,
+        };
+        let kids = state
+            .agents
+            .records(pane)
+            .into_iter()
+            .filter_map(move |(id, c)| {
+                let c = c?;
+                Some(Row {
+                    pane: Some(pane),
+                    label: String::new(),
+                    header: None,
+                    child: Some(ChildLine {
+                        rank: rank_of(c.state, c.unseen),
+                        name: format!("   {}", c.name(&id)),
+                        detail: with_progress(child_text(c), c.progress),
+                    }),
+                })
+            });
+        std::iter::once(root).chain(kids)
     })
 }
 

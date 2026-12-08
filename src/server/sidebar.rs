@@ -17,7 +17,7 @@ use std::time::Instant;
 use unicode_width::UnicodeWidthChar;
 
 use super::State;
-use super::agents::{Agent, Rank, rank};
+use super::agents::{Agent, Rank, rank, with_progress};
 use super::borders::{PaneBox, PaneLines};
 use super::clients;
 use super::dispatch::agent;
@@ -122,6 +122,8 @@ struct Row {
     pane: Option<PaneId>,
     label: String,
     header: Option<headers::Header>,
+    /// What an OSC 7501 child record shows, under its pane's row.
+    child: Option<headers::ChildLine>,
 }
 
 /// The lines an entry takes: its name and its detail, then a blank line
@@ -248,14 +250,16 @@ fn glyph(rank: Rank) -> &'static str {
 /// What an entry's second line says: what the agent is blocked on, else
 /// what it last said, else its state.
 fn detail(a: &Agent) -> String {
-    if let Some(reason) = a.blocked.as_deref() {
-        return format!("blocked: {reason}");
-    }
-    match (a.msg.as_deref(), rank(a)) {
-        (Some(text), _) if !text.is_empty() => text.to_string(),
-        (_, Rank::Unseen) => "done, unseen".to_string(),
-        (_, r) => r.as_str().to_string(),
-    }
+    let text = if let Some(reason) = a.blocked.as_deref() {
+        format!("blocked: {reason}")
+    } else {
+        match (a.msg.as_deref(), rank(a)) {
+            (Some(text), _) if !text.is_empty() => text.to_string(),
+            (_, Rank::Unseen) => "done, unseen".to_string(),
+            (_, r) => r.as_str().to_string(),
+        }
+    };
+    with_progress(text, a.progress)
 }
 
 /// The glyph's colour for the agent's state: a blocked agent's is its
@@ -418,7 +422,10 @@ impl Overlay for SidebarOverlay {
         let rows = headers::rows(state, client);
         if inside.framed {
             let (l, r) = render::tab_ends(&look.ends);
-            let shown = rows.iter().filter(|r| r.header.is_none()).count();
+            let shown = rows
+                .iter()
+                .filter(|r| r.header.is_none() && r.child.is_none())
+                .count();
             let title = format!("{l} {shown} {r} agents");
             let content = PaneBox {
                 id: PaneId(0),
@@ -505,7 +512,8 @@ fn put_with(screen: &mut Screen, x: usize, y: usize, c: char, style: &Style, fla
 }
 
 /// Draws `text` from `x`, cut at column `end` (exclusive). A wide character
-/// that does not fit whole is dropped, not split.
+/// that does not fit whole is dropped, not split; a combining mark joins the
+/// character before it.
 /// Returns the column after the text.
 fn put_text(
     screen: &mut Screen,
@@ -515,14 +523,23 @@ fn put_text(
     text: &str,
     style: &Style,
 ) -> usize {
+    let cols = usize::from(screen.cols);
+    let mut last: Option<usize> = None;
     for c in text.chars() {
         let w = match UnicodeWidthChar::width(c) {
-            Some(w) if w > 0 => w,
-            _ => continue,
+            Some(0) => {
+                if let Some(cell) = last.and_then(|at| screen.cells.get_mut(at)) {
+                    cell.zerowidth.push(c);
+                }
+                continue;
+            }
+            Some(w) => w,
+            None => continue,
         };
         if x + w > end {
             break;
         }
+        last = Some(y * cols + x);
         if w == 2 {
             put_with(screen, x, y, c, style, CellFlags::WIDE_CHAR);
             put_with(screen, x + 1, y, ' ', style, CellFlags::WIDE_CHAR_SPACER);
@@ -953,5 +970,49 @@ mod tests {
         client_gone(&mut state, client);
         assert_eq!(reserved(&state, client, 160), 0);
         assert!(set(&mut state, ClientId(999), SidebarOp::On).is_err());
+    }
+
+    /// Golden: a child record under its pane's row, indented, with its title
+    /// (emoji and a combining mark), state and progress, and the root's own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sidebar_children_progress() {
+        use crate::server::agents::Extra;
+        let (mut state, client, p, _out) = setup(160);
+        set(&mut state, client, SidebarOp::On).expect("on");
+        let now = Instant::now();
+        let at = |id: &str, progress, title: Option<&str>| Extra {
+            id: id.into(),
+            progress,
+            title: title.map(String::from),
+        };
+        state.agents.decorate(p[2], &at("", Some(7), None));
+        for (id, st, progress, title) in [
+            (
+                "deploy",
+                AgentState::Working,
+                Some(42),
+                Some("🚀 De\u{301}ploiement"),
+            ),
+            ("deploy/db", AgentState::Blocked, None, None),
+        ] {
+            let mut r = report(st, None);
+            r.blocked = (st == AgentState::Blocked).then(|| "auth".to_string());
+            state
+                .agents
+                .apply_child(p[2], &r, &at(id, progress, title), true, now);
+        }
+        let shown: Vec<String> = strip_of(&lines(&state, client, 160))
+            .iter()
+            .map(|l| l.trim_end().to_string())
+            .collect();
+        insta::assert_snapshot!("sidebar_children_progress", shown.join("\n"));
+        let drawn = screen(&state, client, 160);
+        let marks: Vec<&SnapCell> = drawn
+            .cells
+            .iter()
+            .filter(|c| !c.zerowidth.is_empty())
+            .collect();
+        assert_eq!((marks.len(), marks[0].c), (1, 'e'));
+        assert_eq!(marks[0].zerowidth, ['\u{301}']);
     }
 }

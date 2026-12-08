@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::config::Resolved;
 use crate::event::Event;
-use crate::server::agents::AgentState;
+use crate::server::agents::{AgentState, Extra};
 use crate::server::{dispatch, test_ctx, test_state};
 
 // The swappable seam: the kinds come from `agents::kinds::builtin()`
@@ -59,6 +59,7 @@ async fn a_report_that_changes_nothing_keeps_the_source() {
         &mut state,
         pane,
         report(ReportState::Set(AgentState::Done), 2),
+        Extra::default(),
     );
     assert_eq!(
         state.agents.get(pane).and_then(|a| a.source.clone()),
@@ -69,6 +70,7 @@ async fn a_report_that_changes_nothing_keeps_the_source() {
         &mut state,
         pane,
         report(ReportState::Set(AgentState::Idle), 3),
+        Extra::default(),
     );
     assert_eq!(
         state.agents.get(pane).and_then(|a| a.source.clone()),
@@ -166,6 +168,88 @@ async fn apply_emits_change() {
     );
     state.events.flush(&state.model);
     assert!(rx.try_recv().is_err());
+}
+
+fn at(id: &str, progress: Option<u8>, title: Option<&str>) -> Extra {
+    Extra {
+        id: id.into(),
+        progress,
+        title: title.map(String::from),
+    }
+}
+
+/// An OSC 7501 report for a child record makes the root, and the event for
+/// each record names its `id`, `progress` and `title`; a progress change on
+/// the root alone is an event too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn osc_records_raise_events_with_their_id_progress_and_title() {
+    let (mut state, pane) = state_with_pane();
+    let (tx, mut rx) = mpsc::channel(8);
+    state
+        .events
+        .subscribe(vec!["agent-changed".to_string()], None, tx)
+        .expect("subscribe");
+    let working = || report(ReportState::Set(AgentState::Working), 1);
+    apply_osc(
+        &mut state,
+        pane,
+        working(),
+        at("a/b", Some(42), Some("Build")),
+    );
+    apply_osc(&mut state, pane, working(), at("", Some(5), None));
+    apply_osc(&mut state, pane, working(), at("", Some(6), None));
+    state.events.flush(&state.model);
+    let mut got = Vec::new();
+    while let Ok(Event::AgentChanged {
+        id,
+        progress,
+        title,
+        new,
+        ..
+    }) = rx.try_recv()
+    {
+        got.push((id, progress, title, new));
+    }
+    let working = Some("working".to_string());
+    assert_eq!(
+        got,
+        [
+            (String::new(), None, None, Some("idle".to_string())),
+            (
+                "a/b".into(),
+                Some(42),
+                Some("Build".into()),
+                working.clone()
+            ),
+            (String::new(), Some(5), None, working.clone()),
+            (String::new(), Some(6), None, working),
+        ]
+    );
+}
+
+/// A new prompt drops what is running, and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_drops_running_records_with_events() {
+    let (mut state, pane) = state_with_pane();
+    apply_osc(
+        &mut state,
+        pane,
+        report(ReportState::Set(AgentState::Working), 1),
+        at("job", None, None),
+    );
+    let (tx, mut rx) = mpsc::channel(8);
+    state
+        .events
+        .subscribe(vec!["agent-changed".to_string()], None, tx)
+        .expect("subscribe");
+    prompt(&mut state, pane);
+    state.events.flush(&state.model);
+    let mut gone = Vec::new();
+    while let Ok(Event::AgentChanged { id, new, .. }) = rx.try_recv() {
+        gone.push((id, new));
+    }
+    assert_eq!(gone, [("job".to_string(), None), (String::new(), None)]);
+    assert!(state.agents.get(pane).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

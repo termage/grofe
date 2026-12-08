@@ -27,11 +27,19 @@ impl Rank {
     }
 }
 
+/// The rank of a pane: that of its most urgent record, root or child.
 pub(crate) fn rank(a: &Agent) -> Rank {
-    match a.state {
+    let kids = a.children.values().map(|c| rank_of(c.state, c.unseen));
+    kids.chain([rank_of(a.state, a.unseen)])
+        .min()
+        .unwrap_or(Rank::Idle)
+}
+
+pub(crate) fn rank_of(state: AgentState, unseen: bool) -> Rank {
+    match state {
         AgentState::Blocked => Rank::Blocked,
         AgentState::Error => Rank::Error,
-        _ if a.unseen => Rank::Unseen,
+        _ if unseen => Rank::Unseen,
         AgentState::Working => Rank::Working,
         AgentState::Idle => Rank::Idle,
         AgentState::Done => Rank::Done,

@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::protocol::ClientCtx;
+use crate::server::agents::Source;
 use crate::server::model::Pane;
 use crate::server::pane::procinfo;
 use crate::server::{Job, State, hooks};
@@ -299,7 +300,8 @@ fn raise_changed(state: &mut State, pane: PaneId) {
 }
 
 /// Removes the agent records of panes that are gone and of agents whose
-/// bound process has exited, each as an `agent-changed` with no new state.
+/// bound process has exited, each as an `agent-changed` with no new state;
+/// a record OSC 7501 made drops only its `working` and `blocked` ones.
 fn sweep_agents(state: &mut State) {
     let gone: Vec<PaneId> = state
         .agents
@@ -310,6 +312,17 @@ fn sweep_agents(state: &mut State) {
         .map(|(pane, _)| pane)
         .collect();
     for pane in gone {
+        // What OSC 7501 reported keeps its `done` and `error` records.
+        if state.model.panes.contains_key(&pane)
+            && state
+                .agents
+                .get(pane)
+                .is_some_and(|a| a.source == Some(Source::Osc))
+        {
+            let dropped = state.agents.drop_running(pane);
+            crate::server::dispatch::agent::dropped_records(state, pane, dropped);
+            continue;
+        }
         let Some(old) = state.agents.remove(pane) else {
             continue;
         };
