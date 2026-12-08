@@ -5,6 +5,7 @@ use super::*;
 use crate::server::input::{Binding, BindingSource, KeyTables, parse_key};
 use crate::server::keymenu;
 use crate::server::listview;
+use crate::server::picker;
 use crate::server::render::Screen;
 use crate::server::status;
 use std::time::Instant;
@@ -40,6 +41,7 @@ fn command(name: &str, needs_args: bool) -> CommandInfo {
     CommandInfo {
         argv: name.split(' ').map(String::from).collect(),
         usage: String::new(),
+        desc: None,
         needs_args,
     }
 }
@@ -148,6 +150,7 @@ fn palette_unicode_filter() {
     );
     let t = texts(&rows);
     assert_eq!(shown(&rows, &t, "grüß", &[]), [0]);
+    assert_eq!(shown(&rows, &t, "GRÜ", &[]), [0]);
     assert_eq!(shown(&rows, &t, "GRÜSS", &[]), Vec::<usize>::new());
     let (_, hits) = listview::matches("grüß", &t[0]).expect("match");
     assert_eq!(hits, [0, 1, 2, 3]);
@@ -157,27 +160,41 @@ fn palette_unicode_filter() {
     assert_eq!(hits, [2, 4]);
 }
 
-#[test]
-fn palette_perf_5000_rows() {
-    let many: Vec<Action> = (0..5000)
-        .map(|i| {
-            action(
-                &format!("a{i}"),
-                &format!("Synthetic entry number {i} for load"),
-            )
-        })
-        .collect();
-    let rows = action_rows(&many);
-    let t = texts(&rows);
-    let start = Instant::now();
-    let hits = shown(&rows, &t, "entry 49", &[]);
-    let took = start.elapsed();
-    assert!(!hits.is_empty());
-    // The 16 ms budget is for the release build the CI runs; an
-    // unoptimised build is several times slower, so it only has to finish.
-    if !cfg!(debug_assertions) {
-        assert!(took.as_millis() < 16, "{took:?}");
+/// Opening, one keystroke and one render over 5000 actions each stay under
+/// 16 ms. CI runs this in release (`cargo test --release --lib
+/// palette_perf`); an unoptimised build is several times slower, so there it
+/// only has to finish.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn palette_perf_5000_rows() {
+    let (mut state, client) = keymenu::tests::client_state();
+    for i in 0..5000 {
+        let title = format!("Synthetic entry number {i} for load");
+        add_action(&mut state, action(&format!("a{i}"), &title));
     }
+    let timed = |what: &str, took: std::time::Duration| {
+        if !cfg!(debug_assertions) {
+            assert!(took.as_millis() < 16, "{what}: {took:?}");
+        }
+    };
+    let start = Instant::now();
+    open(&mut state, client, None).expect("open");
+    timed("open", start.elapsed());
+    let start = Instant::now();
+    press_key(&mut state, client, "9");
+    timed("keystroke", start.elapsed());
+    assert!(!state.palettes.open[&client].shown.is_empty());
+    let p = &state.palettes.open[&client];
+    let view = draw::View {
+        title: "Command palette",
+        rows: &p.rows,
+        texts: &p.texts,
+        shown: &p.shown,
+        ui: &p.ui,
+    };
+    let mut screen = Screen::new(120, 40);
+    let start = Instant::now();
+    draw::render(&mut screen, &view, status::parse_style("bg=yellow"));
+    timed("render", start.elapsed());
 }
 
 #[test]
@@ -198,13 +215,13 @@ fn palette_command_needs_args() {
         ))
     );
     let run = Run::Command {
-        argv: vec!["kill-pane".into()],
+        argv: vec!["next-pane".into()],
         needs_args: false,
     };
     assert_eq!(
         route_run(&run),
         Some(Routed::Command(
-            vec![vec!["kill-pane".into()]],
+            vec![vec!["next-pane".into()]],
             Dialect::Grofe
         ))
     );
@@ -241,6 +258,7 @@ fn render_for(rows: &[rows::Row], query: &str, size: (u16, u16)) -> (Vec<String>
     let view = draw::View {
         title: "Command palette",
         rows,
+        texts: &texts,
         shown: &shown,
         ui: &ui,
     };
@@ -356,19 +374,19 @@ fn press_key(state: &mut State, client: ClientId, name: &str) -> Option<Routed> 
 async fn typing_filters_and_enter_runs_the_selection() {
     let (mut state, client) = keymenu::tests::client_state();
     open(&mut state, client, None).expect("open");
-    for c in "kill-win".chars() {
+    for c in "show-hooks".chars() {
         press_key(&mut state, client, &c.to_string());
     }
     let routed = press_key(&mut state, client, "Enter");
     assert_eq!(
         routed,
         Some(Routed::Command(
-            vec![vec!["kill-window".into()]],
+            vec![vec!["show-hooks".into()]],
             Dialect::Grofe
         ))
     );
     assert!(!state.palettes.is_open(client), "Enter closes it");
-    assert_eq!(state.palettes.recent, ["cmd:kill-window"]);
+    assert_eq!(state.palettes.recent, ["cmd:show-hooks"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -446,6 +464,16 @@ async fn opening_closes_the_key_menu_and_the_picker() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_closes_the_settings_menu() {
+    let (mut state, client) = keymenu::tests::client_state();
+    crate::server::settings::overlay::open(&mut state, client).expect("settings");
+    assert!(state.settings_menus.is_open(client));
+    open(&mut state, client, None).expect("palette");
+    assert!(!state.settings_menus.is_open(client));
+    assert!(state.palettes.is_open(client));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_client_has_its_own_filter() {
     use crate::server::clients::AttachRequest;
     let (mut state, first) = keymenu::tests::client_state();
@@ -489,10 +517,95 @@ async fn table_option_limits_rows_to_bindings() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actions_replace_by_name_and_go_with_their_callback() {
     let (mut state, _) = keymenu::tests::client_state();
-    assert!(!add_action(&mut state, action("deploy", "One")));
-    assert!(add_action(&mut state, action("deploy", "Two")));
+    assert_eq!(add_action(&mut state, action("deploy", "One")), None);
+    assert_eq!(add_action(&mut state, action("deploy", "Two")), Some(1));
     assert_eq!(state.palettes.actions.len(), 1);
     assert_eq!(state.palettes.actions[0].title, "Two");
     forget_action(&mut state, 1);
     assert!(state.palettes.actions.is_empty());
+}
+
+#[test]
+fn destructive_commands_ask_first() {
+    for verb in ["kill-server", "kill-session", "kill-window", "kill-pane"] {
+        let run = Run::Command {
+            argv: vec![verb.into()],
+            needs_args: false,
+        };
+        let Some(Routed::Command(cmds, _)) = route_run(&run) else {
+            panic!("{verb}");
+        };
+        assert_eq!(cmds[0][0], "confirm-before", "{verb}");
+        assert_eq!(cmds[0].last().map(String::as_str), Some(verb));
+    }
+}
+
+#[test]
+fn a_command_shows_its_default_description_and_not_its_usage_in_search() {
+    let infos = command_infos();
+    let find = |n: &str| infos.iter().find(|c| c.argv == [n]).expect(n);
+    assert_eq!(
+        find("new-window").desc.as_deref(),
+        Some("Create a new window")
+    );
+    assert_eq!(find("rename-window").desc, None);
+    let rows = command_rows(infos);
+    let t = texts(&rows);
+    let at = |n: &str| rows.iter().position(|r| r.title == n).expect(n);
+    assert!(t[at("new-window")].contains("Create a new window"));
+    assert_eq!(t[at("rename-window")], "rename-window");
+    assert!(
+        rows[at("rename-window")].detail.contains("new-name"),
+        "usage is still shown"
+    );
+    assert!(!shown(&rows, &t, "new-name", &[]).contains(&at("rename-window")));
+}
+
+#[test]
+fn a_narrow_client_drops_the_tag_and_key_columns() {
+    let rows = binding_rows(
+        "prefix",
+        keymenu::build_rows(
+            &{
+                let mut t = KeyTables::default();
+                bind(&mut t, "prefix", "C-Space", &["command-palette"]);
+                t
+            },
+            "prefix",
+            &|s| s.to_string(),
+        ),
+    );
+    for cols in 5..40 {
+        let (lines, _) = render_for(&rows, "", (cols, 10));
+        assert!(!lines.is_empty(), "{cols}");
+    }
+    let (lines, _) = render_for(&rows, "", (20, 10));
+    assert!(
+        lines.iter().any(|l| l.contains("command-palette")),
+        "{lines:#?}"
+    );
+    let (lines, _) = render_for(&rows, "", (64, 10));
+    assert!(
+        lines.iter().any(|l| l.contains("prefix C-Space")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn matched_wide_characters_are_marked_at_their_columns() {
+    use crate::server::pane::CellFlags;
+    let rows = action_rows(&[action("c", "日本語を開く")]);
+    let (_, screen) = render_for(&rows, "語開", (64, 10));
+    // The last such cell: the query line above the row holds the same chars.
+    let col_of = |c: char| screen.cells.iter().rposition(|x| x.c == c).expect("drawn");
+    let marked = |c: char| {
+        screen.cells[col_of(c)]
+            .flags
+            .contains(CellFlags::BOLD | CellFlags::UNDERLINE)
+    };
+    assert!(marked('語'));
+    assert!(marked('開'));
+    assert!(!marked('日') && !marked('を'));
+    assert_eq!(col_of('語') - col_of('日'), 4);
+    assert_eq!(col_of('開') - col_of('語'), 4);
 }

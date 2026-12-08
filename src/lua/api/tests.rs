@@ -58,9 +58,10 @@ impl Host for FakeHost {
         title: &str,
         id: u32,
         args: Vec<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u32>, String> {
+        let old = self.actions.iter().find(|a| a.0 == name).map(|a| a.2);
         self.actions.push((name.into(), title.into(), id, args));
-        Ok(())
+        Ok(old)
     }
     fn subscribe(&mut self, _: &str, id: u32, pane: Option<&str>) -> Result<(), String> {
         self.subs.push((id, pane.map(String::from)));

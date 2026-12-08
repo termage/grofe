@@ -52,6 +52,11 @@ jobs:
       - name: Memory footprint budget
         run: cargo test --release --test footprint -- --ignored
 
+      # The command palette's 16 ms budget over 5000 rows is only asserted
+      # in a release build.
+      - name: Command palette timing
+        run: cargo test --release --lib palette_perf
+
   acceptance:
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     timeout-minutes: 30

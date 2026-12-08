@@ -173,5 +173,24 @@ fn palette_limited_to_one_table() {
     ok(&srv, &["command-palette", "-T", "root"]);
     a.wait_for("Command palette");
     a.send("kill-server");
-    a.wait_until("only bindings", WAIT, |t| !t.contains("kill-server"));
+    // The root table binds nothing like it, and commands are not listed.
+    a.wait_for("no match");
+}
+
+#[test]
+fn a_second_action_of_the_same_name_replaces_the_first() {
+    let init = "grofe.action{ name = 'x', title = 'First', run = function() end }\n\
+                grofe.action{ name = 'x', title = 'Second', run = function() end }\n";
+    let srv = with_init(init);
+    try_wait_until(
+        || ok(&srv, &["show-messages"]).contains("action x replaced"),
+        WAIT,
+    )
+    .unwrap_or_else(|e| panic!("{e}: message; log:\n{}", srv.log()));
+    let mut a = attach(&srv);
+    open_palette(&mut a);
+    a.send("second");
+    a.wait_until("only the second", WAIT, |t| {
+        t.contains("Second") && !t.contains("First")
+    });
 }

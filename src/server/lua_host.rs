@@ -172,17 +172,18 @@ impl Host for StateHost<'_> {
         title: &str,
         id: u32,
         args: Vec<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u32>, String> {
         let action = palette::Action {
             name: name.to_string(),
             title: title.to_string(),
             id,
             args,
         };
-        if palette::add_action(self.state, action) {
+        let replaced = palette::add_action(self.state, action);
+        if replaced.is_some() {
             log(self.state, format!("lua: action {name} replaced"));
         }
-        Ok(())
+        Ok(replaced)
     }
 
     fn subscribe(&mut self, event: &str, id: u32, pane: Option<&str>) -> Result<(), String> {

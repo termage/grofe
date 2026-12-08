@@ -11,6 +11,7 @@
 - Rows come from three sources: key bindings of every key table (as in the key menu), every command from the command table with its one-line description, and Lua actions.
 - Lua gains `grofe.action{ name, title, run, args? }` to register an action that shows in the palette and can be bound with `bind-key ... action <name>`. The existing `grofe.choose` and `grofe.input` stay the way an action asks questions.
 - Commands that need arguments open the `prefix :` prompt pre-filled with the command and a trailing space, with Tab completion as today; commands that need none run at once.
+- A command row's description is the `desc` of the first default binding that runs that verb; with none, the tmux usage is shown dim and is not searched.
 - Default binding `prefix C-Space`; free in grofe's defaults today.
 
 ## Acceptance criteria

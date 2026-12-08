@@ -1,11 +1,12 @@
 //! Drawing the palette: a framed list, the filter line on top and each row
 //! as title, dim detail, source tag and key.
 
-use super::Palettes;
 use super::rows::Row;
 use crate::server::State;
 use crate::server::keymenu;
-use crate::server::listdraw::{self, draw_hint, fill, fit_text, put_text, query_line, width, with};
+use crate::server::listdraw::{
+    self, draw_hint, fill, fit_text, put_marked, put_text, query_line, width, with,
+};
 use crate::server::listview::{self, ListState};
 use crate::server::pane::{CellFlags, CursorShape, CursorState};
 use crate::server::render::{Overlay, OverlayCtx, Screen};
@@ -18,6 +19,8 @@ const NARROW: u16 = 40;
 const KEY_CAP: usize = 16;
 /// Width of the widest source tag, `action`.
 const TAG_W: usize = 6;
+/// The least cells a title gets before the tag and key columns give way.
+const MIN_TITLE: usize = 8;
 const HINT: &str = "Enter run · ↑↓ move · Esc close";
 
 pub(super) fn area(size: (u16, u16)) -> Rect {
@@ -37,30 +40,9 @@ pub(super) fn list_height(size: (u16, u16)) -> usize {
     usize::from(area(size).rows.saturating_sub(3))
 }
 
-/// Draws `text` from `x`, the chars whose index (plus `offset`) is in
-/// `hits` marked. Returns the column after it.
-fn put_marked(
-    screen: &mut Screen,
-    (mut x, end, y): (usize, usize, usize),
-    text: &str,
-    offset: usize,
-    hits: &[usize],
-    style: &Style,
-) -> usize {
-    let mark = with(*style, CellFlags::BOLD | CellFlags::UNDERLINE);
-    for (i, c) in text.chars().enumerate() {
-        let st = if hits.contains(&(offset + i)) {
-            &mark
-        } else {
-            style
-        };
-        x = put_text(screen, x, y, end, c.encode_utf8(&mut [0; 4]), st);
-    }
-    x
-}
-
 /// One row in cells `x..end`: title and detail on the left, tag and key
-/// right-aligned in their own columns, which never wrap.
+/// right-aligned in their own columns, which never wrap and are left out
+/// when the row is too narrow for them.
 fn draw_row(
     screen: &mut Screen,
     (x, end, y): (usize, usize, usize),
@@ -70,23 +52,54 @@ fn draw_row(
     base: Style,
 ) {
     let dim = with(base, CellFlags::DIM);
-    let right = TAG_W + if keyw > 0 { 2 + keyw } else { 0 };
-    let room = (end - x).saturating_sub(right + 2);
+    let mark = with(base, CellFlags::BOLD | CellFlags::UNDERLINE);
+    let mut right = TAG_W + if keyw > 0 { 2 + keyw } else { 0 };
+    if end - x < right + MIN_TITLE {
+        right = 0;
+    }
+    let room = (end - x).saturating_sub(if right > 0 { right + 2 } else { 0 });
     let title = fit_text(&row.title, room);
-    let after = put_marked(screen, (x, x + room, y), &title, 0, hits, &base);
+    let after = put_marked(
+        screen,
+        (x, x + room, y),
+        (&row.title, &title),
+        Some(0),
+        hits,
+        (&base, &mark),
+    );
     let spare = (x + room).saturating_sub(after + 2);
     if spare > 3 && !row.detail.is_empty() {
         let at = put_text(screen, after, y, x + room, "  ", &dim);
-        let offset = row.title.chars().count() + 1;
+        let offset = if row.indexed {
+            row.title.chars().count() + 1
+        } else {
+            usize::MAX / 2
+        };
         let detail = fit_text(&row.detail, spare);
-        put_marked(screen, (at, x + room, y), &detail, offset, hits, &dim);
+        let styles = (&dim, &mark);
+        put_marked(
+            screen,
+            (at, x + room, y),
+            (&row.detail, &detail),
+            Some(offset),
+            hits,
+            styles,
+        );
     }
-    let tag_x = end - right;
-    put_text(screen, tag_x, y, end, row.source.tag(), &dim);
+    if right == 0 {
+        return;
+    }
+    put_text(screen, end - right, y, end, row.source.tag(), &dim);
     if let Some(key) = &row.key {
         let key = fit_text(key, keyw);
-        let at = end - width(&key);
-        put_text(screen, at, y, end, &key, &with(base, CellFlags::BOLD));
+        put_text(
+            screen,
+            end - width(&key),
+            y,
+            end,
+            &key,
+            &with(base, CellFlags::BOLD),
+        );
     }
 }
 
@@ -94,6 +107,8 @@ fn draw_row(
 pub(super) struct View<'a> {
     pub title: &'a str,
     pub rows: &'a [Row],
+    /// Each row's [`Row::haystack`].
+    pub texts: &'a [String],
     /// Positions in `rows` the filter leaves, in display order.
     pub shown: &'a [usize],
     pub ui: &'a ListState,
@@ -139,7 +154,7 @@ pub(super) fn render(screen: &mut Screen, v: &View, mode: Style) -> Option<(usiz
         if selected {
             fill(screen, x, end, y, &base);
         }
-        let hits = listview::matches(&v.ui.query, &format!("{} {}", row.title, row.detail))
+        let hits = listview::matches(&v.ui.query, &v.texts[i])
             .map(|(_, h)| h)
             .unwrap_or_default();
         draw_row(screen, (x, end, y), keyw, row, &hits, base);
@@ -153,15 +168,14 @@ pub struct PaletteOverlay;
 
 impl Overlay for PaletteOverlay {
     fn draw(&self, state: &State, client: ClientId, _cx: &OverlayCtx, screen: &mut Screen) {
-        let Palettes { open, recent, .. } = &state.palettes;
-        let Some(p) = open.get(&client) else {
+        let Some(p) = state.palettes.open.get(&client) else {
             return;
         };
-        let shown = p.shown(recent);
         let view = View {
             title: "Command palette",
             rows: &p.rows,
-            shown: &shown,
+            texts: &p.texts,
+            shown: &p.shown,
             ui: &p.ui,
         };
         let mode = keymenu::mode_style(state, client);

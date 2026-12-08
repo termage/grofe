@@ -21,9 +21,15 @@ pub trait Host {
         repeat: bool,
     ) -> Result<(), String>;
     /// Lists callback `id` in the command palette as `title`, to run by
-    /// `name`; `args` go to the callback as a list.
-    fn action(&mut self, name: &str, title: &str, id: u32, args: Vec<String>)
-    -> Result<(), String>;
+    /// `name`; `args` go to the callback as a list. Gives the id of the
+    /// callback of the action this one replaced, which is freed.
+    fn action(
+        &mut self,
+        name: &str,
+        title: &str,
+        id: u32,
+        args: Vec<String>,
+    ) -> Result<Option<u32>, String>;
     /// Calls `id` for `event`, only for `pane` when it is given.
     fn subscribe(&mut self, event: &str, id: u32, pane: Option<&str>) -> Result<(), String>;
     fn every(&mut self, ms: u64, id: u32) -> Result<(), String>;
@@ -178,7 +184,16 @@ fn install_in(lua: &Lua) -> mlua::Result<()> {
                 .unwrap_or_else(|| name.clone());
             let args = spec.get::<Option<Vec<String>>>("args")?.unwrap_or_default();
             let run: Function = spec.get("run")?;
-            add_callback(lua, run, |id| host.call((name, title, id, args)))
+            let mut replaced = None;
+            let id = add_callback(lua, run, |id| {
+                replaced = host.call::<Option<u32>>((name, title, id, args))?;
+                Ok(())
+            })?;
+            if let Some(old) = replaced {
+                lua.named_registry_value::<Table>(CALLBACKS)?
+                    .set(old, Value::Nil)?;
+            }
+            Ok(id)
         })?,
     )?;
     g.set(

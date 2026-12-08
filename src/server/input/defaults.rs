@@ -237,6 +237,15 @@ const PREFIX_ROWS: &[(&str, &[&str], bool, &str)] = &[
     ("PPage", &["copy-mode", "-u"], false, "Enter copy mode and scroll up"),
 ];
 
+/// The description of the first default binding that runs `verb`, which the
+/// command palette shows for the verb.
+pub(crate) fn verb_description(verb: &str) -> Option<&'static str> {
+    PREFIX_ROWS
+        .iter()
+        .find(|(_, argv, _, _)| argv.first() == Some(&verb))
+        .map(|(_, _, _, desc)| *desc)
+}
+
 /// The key menu section of a grofe default binding, from its table and
 /// first command.
 pub(super) fn default_group(table: &str, cmds: &[Vec<String>]) -> &'static str {

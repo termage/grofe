@@ -3,7 +3,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use super::{Row, active_pane, rows_for, slash_bound, visible};
 use crate::server::State;
 use crate::server::dispatch::options;
-use crate::server::listdraw::{self, draw_hint, fill, fit_text, put_text, width, with};
+use crate::server::listdraw::{self, draw_hint, fill, fit_text, put_marked, put_text, width, with};
 use crate::server::listview::{self, ListState};
 use crate::server::pane::CellFlags;
 use crate::server::render::{Overlay, OverlayCtx, Screen};
@@ -281,13 +281,14 @@ fn draw_item(
     let mark = with(base, CellFlags::BOLD | CellFlags::UNDERLINE);
     let mut x = x;
     for (orig, shown, at, style) in parts {
-        // A char cut to `…` is not a match, so compare with the original.
-        let orig: Vec<char> = orig.chars().collect();
-        for (i, c) in shown.chars().enumerate() {
-            let hit = at.is_some_and(|at| orig.get(i) == Some(&c) && hits.contains(&(at + i)));
-            let st = if hit { &mark } else { &style };
-            x = put_text(screen, x, y, end, c.encode_utf8(&mut [0; 4]), st);
-        }
+        x = put_marked(
+            screen,
+            (x, end, y),
+            (orig, shown),
+            at,
+            hits,
+            (&style, &mark),
+        );
     }
 }
 

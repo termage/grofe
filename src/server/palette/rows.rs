@@ -52,15 +52,23 @@ pub(super) struct Row {
     /// `prefix z` for a binding.
     pub key: Option<String>,
     pub run: Run,
-    /// Dim text after the title: a binding's command or a command's usage.
+    /// Dim text after the title: a binding's command, a command's
+    /// description or, with none, its usage.
     pub detail: String,
+    /// Whether the filter matches `detail` too; a command's usage is not
+    /// searched.
+    pub indexed: bool,
 }
 
 impl Row {
     /// What the filter matches: the title first, so the match positions
     /// of the drawn title stay put.
     pub(super) fn haystack(&self) -> String {
-        format!("{} {}", self.title, self.detail)
+        if self.indexed {
+            format!("{} {}", self.title, self.detail)
+        } else {
+            self.title.clone()
+        }
     }
 }
 
@@ -69,6 +77,8 @@ impl Row {
 pub(super) struct CommandInfo {
     pub argv: Vec<String>,
     pub usage: String,
+    /// What the verb does, from its default binding.
+    pub desc: Option<String>,
     pub needs_args: bool,
 }
 
@@ -102,6 +112,7 @@ pub(super) fn binding_rows(table: &str, rows: Vec<keymenu::Row>) -> Vec<Row> {
             } else {
                 String::new()
             },
+            indexed: true,
             run: Run::Bound {
                 table: table.to_string(),
                 key: r.key,
@@ -121,6 +132,7 @@ pub(super) fn action_rows(actions: &[Action]) -> Vec<Row> {
             key: None,
             run: Run::Action(a.name.clone()),
             detail: String::new(),
+            indexed: true,
         })
         .collect()
 }
@@ -139,7 +151,8 @@ pub(super) fn command_rows(commands: Vec<CommandInfo>) -> Vec<Row> {
                     argv: c.argv,
                     needs_args: c.needs_args,
                 },
-                detail: c.usage,
+                indexed: c.desc.is_some(),
+                detail: c.desc.unwrap_or(c.usage),
             }
         })
         .collect()

@@ -17,10 +17,9 @@ use rows::{CommandInfo, RECENT, Row, Run};
 use crate::protocol::Dialect;
 use crate::server::State;
 use crate::server::clients;
-use crate::server::input::{Input, InputHook, Key, KeyCode, Mods, Routed};
+use crate::server::input::{Input, InputHook, Key, KeyCode, Mods, Routed, verb_description};
 use crate::server::keymenu;
 use crate::server::listview::{ListAction, ListState};
-use crate::server::picker;
 use crate::types::ClientId;
 
 /// Open palettes per client, the entries run lately and the Lua actions.
@@ -49,22 +48,10 @@ struct Palette {
     rows: Vec<Row>,
     /// Each row's [`Row::haystack`], made once when the palette opens.
     texts: Vec<String>,
+    /// Positions in `rows` the filter leaves, in display order; remade
+    /// when the query changes.
+    shown: Vec<usize>,
     ui: ListState,
-}
-
-impl Palette {
-    fn shown(&self, recent: &[String]) -> Vec<usize> {
-        rows::shown(&self.rows, &self.texts, &self.ui.query, recent)
-    }
-}
-
-/// `usage` without the verb and its alias: what follows them.
-fn usage_args(usage: &str) -> String {
-    let rest = usage.split_once(' ').map_or("", |(_, rest)| rest);
-    match rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
-        Some((_, args)) => args.trim_start().to_string(),
-        None => rest.to_string(),
-    }
 }
 
 /// Verbs that take a number, not a person: Lua's own plumbing.
@@ -80,7 +67,8 @@ fn command_infos() -> Vec<CommandInfo> {
             let spec = specs.iter().find(|s| s.name == name);
             CommandInfo {
                 argv: vec![name.to_string()],
-                usage: spec.map_or_else(String::new, |s| usage_args(s.line)),
+                usage: spec.map_or_else(String::new, |s| s.usage.to_string()),
+                desc: verb_description(name).map(String::from),
                 needs_args: spec.map_or(min, |s| s.min_args()) > 0,
             }
         })
@@ -124,16 +112,20 @@ pub fn open(state: &mut State, client: ClientId, table: Option<&str>) -> Result<
         ),
     };
     let rows = rows::assemble(bindings, actions, commands);
-    let texts = rows.iter().map(Row::haystack).collect();
-    // One overlay at a time: these close their own.
-    keymenu::client_gone(state, client);
-    picker::client_gone(state, client);
+    let texts: Vec<String> = rows.iter().map(Row::haystack).collect();
+    let ui = ListState::default();
+    let shown = rows::shown(&rows, &texts, &ui.query, &state.palettes.recent);
+    // One overlay at a time.
+    if let Some(ctx) = state.clients.get(&client).map(|c| c.ctx.clone()) {
+        clients::close_overlays(state, client, &ctx);
+    }
     state.palettes.open.insert(
         client,
         Palette {
             rows,
             texts,
-            ui: ListState::default(),
+            shown,
+            ui,
         },
     );
     clients::mark_dirty(state, client);
@@ -151,14 +143,13 @@ pub fn client_gone(state: &mut State, id: ClientId) {
 }
 
 /// Registers action `name` (a later one of the same name replaces it).
-/// True when it replaced one.
-pub(crate) fn add_action(state: &mut State, action: Action) -> bool {
+/// The callback id of the one it replaced, if any.
+pub(crate) fn add_action(state: &mut State, action: Action) -> Option<u32> {
     let actions = &mut state.palettes.actions;
-    let before = actions.len();
-    actions.retain(|a| a.name != action.name);
-    let replaced = actions.len() != before;
+    let replaced = actions.iter().position(|a| a.name == action.name);
+    let old = replaced.map(|i| actions.remove(i).id);
     actions.push(action);
-    replaced
+    old
 }
 
 /// Drops the action whose callback is `id`.
@@ -195,11 +186,20 @@ pub(crate) fn run_action(
     Ok(String::new())
 }
 
+/// Verbs that ask before they run, as their default keys do.
+const DESTRUCTIVE: &[&str] = &["kill-server", "kill-session", "kill-window", "kill-pane"];
+
 /// What Enter on a row routes, when the hook does not press a key for it.
 fn route_run(run: &Run) -> Option<Routed> {
     let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let cmd = match run {
         Run::Bound { .. } => return None,
+        Run::Command {
+            argv: a,
+            needs_args: false,
+        } if DESTRUCTIVE.contains(&a[0].as_str()) => {
+            argv(&["confirm-before", "-p", &format!("{}? (y/n)", a[0]), &a[0]])
+        }
         Run::Command {
             argv: a,
             needs_args: false,
@@ -257,12 +257,14 @@ impl InputHook for PaletteHook {
         let Palettes { open, recent, .. } = &mut state.palettes;
         let palette = open.get_mut(&client)?;
         let height = draw::list_height(size);
-        let n = palette.shown(recent).len();
-        palette.ui.clamp(n, height);
-        let action = palette.ui.on_key(&key, n, true);
-        let shown = palette.shown(recent);
-        palette.ui.clamp(shown.len(), height);
-        let row = shown
+        palette.ui.clamp(palette.shown.len(), height);
+        let action = palette.ui.on_key(&key, palette.shown.len(), true);
+        if action == ListAction::QueryChanged {
+            palette.shown = rows::shown(&palette.rows, &palette.texts, &palette.ui.query, recent);
+        }
+        palette.ui.clamp(palette.shown.len(), height);
+        let row = palette
+            .shown
             .get(palette.ui.selected)
             .map(|&i| palette.rows[i].clone());
         match action {
