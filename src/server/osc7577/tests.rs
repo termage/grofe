@@ -67,6 +67,9 @@ fn grammar_rejects() {
         format!("argv={a}:cwd={}", b64("rel")),
         "argv=!!".to_string(),
         "x=1".to_string(),
+        // One element runs through `$SHELL -c`: never anything but a plain word.
+        format!("argv={}", b64("/bin/true;curl x|sh;/nvim")),
+        format!("argv={}", b64("$(id)")),
     ] {
         assert_eq!(judged(&format!("{t}:{tail}")), Outcome::Reject(5), "{tail}");
     }
@@ -197,7 +200,10 @@ fn config_error_names_the_line() {
 #[test]
 fn tokens_are_32_url_safe_chars_and_differ() {
     let mut s = Resume7577::default();
-    let (a, b) = (s.new_token(PaneId(1)), s.new_token(PaneId(2)));
+    let (a, b) = (
+        s.new_token(PaneId(1)).unwrap(),
+        s.new_token(PaneId(2)).unwrap(),
+    );
     assert_ne!(a, b);
     let ok = |t: &String| {
         t.len() == 32
@@ -205,4 +211,26 @@ fn tokens_are_32_url_safe_chars_and_differ() {
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     };
     assert!(ok(&a) && ok(&b));
+}
+
+#[test]
+fn dir_is_checked_on_the_canonical_directory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().canonicalize().expect("root");
+    let (code, other) = (root.join("code"), root.join("other"));
+    std::fs::create_dir_all(&code).expect("code");
+    std::fs::create_dir_all(&other).expect("other");
+    std::os::unix::fs::symlink(&other, code.join("link")).expect("link");
+    let text = format!(
+        "[resume.trust.nvim]\ncommand = [\"nvim\"]\ndir = \"{}\"",
+        code.display()
+    );
+    let r = rules(&text);
+    let at = |p: PathBuf| {
+        r.check(&words(&["nvim"]), &p, Path::new("/h"))
+            .map(String::from)
+    };
+    assert_eq!(at(code.clone()), Ok("nvim".into()));
+    assert_eq!(at(code.join("../other")), Err("dir"));
+    assert_eq!(at(code.join("link")), Err("dir"));
 }

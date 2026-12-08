@@ -88,6 +88,7 @@ impl Rules {
         let Some(first) = argv.first() else {
             return Err("no rule");
         };
+        let cwd = &canonical(cwd);
         let base = first.rsplit('/').next().unwrap_or(first);
         let mut matched = false;
         for r in self.0.iter().filter(|r| {
@@ -96,9 +97,12 @@ impl Rules {
                 .any(|c| c == first || c == base && !c.contains('/'))
         }) {
             matched = true;
-            let under = |d: &String| match d.strip_prefix('~') {
-                Some(rest) => cwd.starts_with(home.join(rest.trim_start_matches('/'))),
-                None => cwd.starts_with(d),
+            let under = |d: &String| {
+                let dir = match d.strip_prefix('~') {
+                    Some(rest) => home.join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(d),
+                };
+                cwd.starts_with(canonical(&dir))
             };
             if r.dir.is_empty() || r.dir.iter().any(under) {
                 return Ok(&r.name);
@@ -126,6 +130,11 @@ pub(crate) enum Outcome {
 fn mac_of(head: &str, token: &str) -> String {
     let d = ring::digest::digest(&ring::digest::SHA256, format!("{head}:{token}").as_bytes());
     d.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `path` with `..` and symlinks resolved, or as it is when it does not exist.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Equal strings, in time that does not depend on where they differ.
@@ -158,6 +167,7 @@ fn grammar(fields: &[(&str, &str)]) -> Option<(Option<Vec<String>>, Option<PathB
             let ok = argv.len() <= MAX_ARGV
                 && !first.is_empty()
                 && (!first.contains('/') || first.starts_with('/'))
+                && resume::plain_word(first)
                 && argv.iter().all(|w| !w.contains('\0'));
             ok.then_some((Some(argv), cwd))
         }
@@ -234,13 +244,16 @@ impl Resume7577 {
     /// A fresh token for `pane`'s first process: 32 characters of
     /// `[A-Za-z0-9_-]` from the OS RNG. // ponytail: a token outlives its
     /// pane in this map (32 bytes each); nothing prunes it.
-    pub(crate) fn new_token(&mut self, pane: PaneId) -> String {
+    pub(crate) fn new_token(&mut self, pane: PaneId) -> Option<String> {
         let mut bytes = [0u8; 24];
-        // An RNG that fails leaves a zero token, which no program knows.
-        let _ = SystemRandom::new().fill(&mut bytes);
+        // No RNG, no token: the pane's reports are ignored.
+        if SystemRandom::new().fill(&mut bytes).is_err() {
+            self.tokens.remove(&pane);
+            return None;
+        }
         let token = URL_SAFE_NO_PAD.encode(bytes);
         self.tokens.insert(pane, token.clone());
-        token
+        Some(token)
     }
 
     pub(crate) fn verdict(&self, pane: PaneId) -> Option<&str> {
@@ -300,9 +313,9 @@ pub(crate) fn on_report(state: &mut State, pane: PaneId, body: &[u8]) {
             let Some(p) = state.model.panes.get(&pane) else {
                 return;
             };
-            let cwd = cwd
-                .or_else(|| p.handle.current_path())
-                .unwrap_or_else(|| p.cwd.clone());
+            // The reported cwd is not trusted: restore uses the pane's own directory.
+            let _ = cwd;
+            let cwd = p.handle.current_path().unwrap_or_else(|| p.cwd.clone());
             let (allowed, text) = verdict_text(state.osc7577.rules(), &argv, &cwd);
             state.osc7577.note(pane, text);
             match (allowed, Binding::of(pid)) {

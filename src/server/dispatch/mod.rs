@@ -612,7 +612,12 @@ pub(crate) fn spawn_pane_delayed(
     let id = state.model.alloc_pane_id();
     let cwd = usable_cwd(cwd);
     let mut env = pane_env(state, session, id, env);
-    env.push(("OSC7577_TOKEN".to_string(), state.osc7577.new_token(id)));
+    env.extend(
+        state
+            .osc7577
+            .new_token(id)
+            .map(|t| ("OSC7577_TOKEN".to_string(), t)),
+    );
     // As tmux's `spawn_pane`: no command means `default-command`, and the
     // pane's shell is `default-shell` (else `/bin/sh`), exported as `SHELL`.
     let argv = argv

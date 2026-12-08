@@ -103,3 +103,6 @@ enabled = false                 # removes a built-in rule
 - A bare argv[0] (`nvim`) is accepted; relative means a path with a slash that is not absolute.
 - The mac uses `ring`, already in the tree through rustls. The root and `allow-root` case has no
   container e2e yet.
+- Security: argv[0] of a report must be a plain word or path (no shell syntax), since a one-word
+  argv restores through `$SHELL -c`. The `dir` check uses the pane's own canonical directory,
+  never the reported `cwd`. With no OS random bytes a pane gets no token.

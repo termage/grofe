@@ -251,7 +251,7 @@ pub(crate) fn resolve_for_pane(state: &State, pane: PaneId, mut argv: Vec<String
 
 /// A shell word that means the same quoted or not: nothing the shell
 /// would split, expand or treat as syntax.
-fn plain_word(word: &str) -> bool {
+pub(crate) fn plain_word(word: &str) -> bool {
     !word.is_empty()
         && word
             .chars()

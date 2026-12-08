@@ -503,7 +503,12 @@ pub(crate) fn respawn(
     let mut own = model.sessions[&session].env.clone();
     own.extend(extra_env);
     let mut env = super::pane_env(state, session, pane, own);
-    env.push(("OSC7577_TOKEN".to_string(), state.osc7577.new_token(pane)));
+    env.extend(
+        state
+            .osc7577
+            .new_token(pane)
+            .map(|t| ("OSC7577_TOKEN".to_string(), t)),
+    );
     env.push(("SHELL".to_string(), shell.clone()));
     let colours = clients::default_colours(model, (session, p.window));
     let spec = PaneSpawn {
