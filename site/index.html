@@ -482,6 +482,10 @@
           <li><code class="kbd">prefix y</code><span>the notification tray, with desktop notifications for the panes you are not looking at</span></li>
         </ul>
         <p class="resume" data-rise>After a restart, an agent that reported its session comes back in its pane, in the same conversation: <code>claude --resume &lt;id&gt;</code>, <code>codex resume &lt;id&gt;</code>, <code>opencode --session &lt;id&gt;</code>. <a href="docs/agents.html">Agent sessions in the docs</a></p>
+        <p class="resume" data-rise>Any program can report its own state with Program Status (OSC 7501, compatible with Rex's Program Status Protocol): working, blocked or done, with progress and sub-tasks. The sidebar and the picker show it.</p>
+        <p class="resume" data-rise>Agents can start and watch other jobs: <code>grofe pane run --label</code> starts one, <code>grofe pane wait</code> waits for it, and a coding-agent skill ships with grofe.</p>
+        <p class="resume" data-rise>Programs, not only agents, can say how to resume through OSC 7577. A <code>[resume]</code> trust table decides what comes back after a restart. <a href="docs/resume.html">Resume in the docs</a></p>
+        <p class="resume" data-rise>The command palette opens on <code>prefix C-Space</code>. Type to fuzzy-search every binding, command and Lua action.</p>
       </div>
       <div data-rise>
         <div class="win" data-ui id="agentwin" aria-label="A grofe window with the agent sidebar open">
@@ -701,6 +705,10 @@ start-from-tmux = <span class="k">true</span>
         <details>
           <summary><h3>Can I work on another machine?</h3></summary>
           <p class="ans">Yes. <code>grofe -r host</code> attaches to a session there over ssh and installs grofe on it if you say yes. A dropped link or a laptop asleep shows a reconnect bar and comes back with nothing lost; URLs, dropped files, ports and the ssh agent are forwarded; keys echo locally on slow links. Save machines with <code>grofe machine add</code> and switch between them, and their agents, in one window. See <a href="docs/remote.html">Remote sessions</a>.</p>
+        </details>
+        <details>
+          <summary><h3>Does grofe phone home?</h3></summary>
+          <p class="ans">No. There is no telemetry and no account. <a href="docs/privacy.html">Privacy in the docs</a></p>
         </details>
         <details>
           <summary><h3>Is it trying to be Zellij?</h3></summary>
