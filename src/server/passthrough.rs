@@ -589,6 +589,9 @@ impl Scanner {
             if bits != 0 {
                 self.marks.push((out_len, bits));
             }
+            if bits == marks::PROMPT {
+                found.push(PaneEventKind::Prompt);
+            }
         } else if let Some(uri) = payload.strip_prefix(b"7;")
             && let Some(text) = osc7_text(uri)
         {
@@ -737,9 +740,6 @@ pub(crate) fn hostname() -> &'static str {
     })
 }
 
-/// What a pane's OSC 7501 query is answered with.
-const AGENT_QUERY_REPLY: &[u8] = b"\x1b]7501;ok\x1b\\";
-
 /// The message of an OSC 9 or 777 notification body, which counts as the
 /// pane wanting attention. An OSC 9 whose text is a number then `;` (the
 /// ConEmu `9;4;1;50` progress and its kin) is not a notification.
@@ -774,32 +774,10 @@ pub(crate) fn on_pane_event(state: &mut State, pane: PaneId, kind: PaneEventKind
             crate::server::alerts::bell(state, window);
             crate::server::dispatch::agent::attention(state, pane, None);
         }
-        PaneEventKind::AgentStatus(body) => match crate::server::agents::osc::parse(&body) {
-            Some(crate::server::agents::osc::Osc7501::Query) => {
-                let _ = p.handle.enqueue_input(AGENT_QUERY_REPLY.to_vec());
-            }
-            Some(crate::server::agents::osc::Osc7501::Report {
-                state: report_state,
-                blocked,
-                msg,
-                app,
-            }) => {
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_micros() as u64);
-                let report = crate::server::agents::Report {
-                    state: report_state,
-                    // `app` names the kind only for a record that has none (spec §3.2).
-                    kind: app.filter(|_| state.agents.get(pane).is_none_or(|a| a.kind.is_none())),
-                    msg,
-                    blocked,
-                    session_id: None,
-                    ts,
-                };
-                crate::server::dispatch::agent::apply_osc(state, pane, report);
-            }
-            None => {}
-        },
+        PaneEventKind::AgentStatus(body) => {
+            crate::server::dispatch::agent::on_status(state, pane, &body)
+        }
+        PaneEventKind::Prompt => crate::server::dispatch::agent::prompt(state, pane),
         // As tmux 3.7b's `input_osc_52` (recorded): only under `on`, a
         // store makes a buffer and goes, with the pane's own parameter, to
         // the clients showing its window; `external` and `off` drop it.
@@ -1758,8 +1736,21 @@ mod tests {
     }
 
     #[test]
-    fn query_reply_is_ok_st() {
-        assert_eq!(AGENT_QUERY_REPLY, b"\x1b]7501;ok\x1b\\");
+    fn osc_payload_cap() {
+        let osc = |len: usize| {
+            let mut seq = b"\x1b]7501;state=idle:app=".to_vec();
+            seq.resize(2 + len, b'a');
+            seq.extend_from_slice(b"\x1b\\");
+            scan_all(&[&seq]).1
+        };
+        assert_eq!(osc(MAX_OSC).len(), 1);
+        assert_eq!(osc(MAX_OSC + 1), vec![]);
+    }
+
+    #[test]
+    fn a_new_prompt_is_an_event() {
+        let (_, found) = scan_all(&[b"\x1b]133;A\x07$ \x1b]133;C\x07"]);
+        assert_eq!(found, vec![PaneEventKind::Prompt]);
     }
 
     #[test]

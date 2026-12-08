@@ -1,6 +1,8 @@
 //! Urgency ranking (spec §2.5).
 
 use super::{Agent, AgentState, Agents};
+use std::time::Instant;
+
 use crate::types::PaneId;
 
 /// Most urgent first; derived `Ord` follows declaration order.
@@ -27,11 +29,26 @@ impl Rank {
     }
 }
 
+/// The most urgent record of a pane, root or child, and since when it has
+/// been in its state: what the pane ranks and sorts by.
+fn urgent(a: &Agent) -> (Rank, Instant) {
+    let kids = a
+        .children
+        .values()
+        .map(|c| (rank_of(c.state, c.unseen), c.since));
+    kids.fold((rank_of(a.state, a.unseen), a.since), |best, x| best.min(x))
+}
+
+/// The rank of a pane: that of its most urgent record.
 pub(crate) fn rank(a: &Agent) -> Rank {
-    match a.state {
+    urgent(a).0
+}
+
+pub(crate) fn rank_of(state: AgentState, unseen: bool) -> Rank {
+    match state {
         AgentState::Blocked => Rank::Blocked,
         AgentState::Error => Rank::Error,
-        _ if a.unseen => Rank::Unseen,
+        _ if unseen => Rank::Unseen,
         AgentState::Working => Rank::Working,
         AgentState::Idle => Rank::Idle,
         AgentState::Done => Rank::Done,
@@ -39,11 +56,11 @@ pub(crate) fn rank(a: &Agent) -> Rank {
 }
 
 impl Agents {
-    /// Panes ordered by rank, then oldest `since` first.
+    /// Panes ordered by rank, then oldest first by the record that sets it.
     pub(crate) fn by_urgency(&self) -> Vec<PaneId> {
-        let mut v: Vec<_> = self.iter().map(|(p, a)| (rank(a), a.since, p)).collect();
-        v.sort_by_key(|&(r, s, _)| (r, s));
-        v.into_iter().map(|(_, _, p)| p).collect()
+        let mut v: Vec<_> = self.iter().map(|(p, a)| (urgent(a), p)).collect();
+        v.sort_by_key(|&(u, _)| u);
+        v.into_iter().map(|(_, p)| p).collect()
     }
 }
 

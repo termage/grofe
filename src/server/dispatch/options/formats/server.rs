@@ -12,6 +12,9 @@ pub(crate) struct ServerVars<'a> {
     pub(in crate::server::dispatch::options) inner: Inner<'a>,
     /// Read the foreground process now, not from the last sample.
     pub(in crate::server::dispatch::options) fresh: bool,
+    /// The OSC 7501 record the `agent_*` variables are for: a child's `id`,
+    /// or `""` for the pane's root record.
+    pub(in crate::server::dispatch::options) record: &'a str,
     /// What a fresh expansion has read so far: each is read at most once
     /// per expansion, and the members only when a format asks for them.
     pub(in crate::server::dispatch::options) group: OnceCell<Option<i32>>,
@@ -28,6 +31,7 @@ impl<'a> ServerVars<'a> {
             pane,
             inner: Inner::Ref(inner),
             fresh: false,
+            record: "",
             group: OnceCell::new(),
             leader: OnceCell::new(),
             members: OnceCell::new(),
@@ -44,6 +48,11 @@ impl<'a> ServerVars<'a> {
             fresh: true,
             ..ServerVars::new(state, pane, inner)
         }
+    }
+
+    /// The same variables for the child record `id` of the pane.
+    pub(crate) fn for_record(self, id: &'a str) -> ServerVars<'a> {
+        ServerVars { record: id, ..self }
     }
 
     pub(in crate::server::dispatch::options) fn foreground(&self, name: &str) -> Option<String> {
@@ -158,6 +167,9 @@ impl FormatVars for ServerVars<'_> {
             | "agent_msg"
             | "agent_blocked_kind"
             | "agent_since"
+            | "agent_id"
+            | "agent_progress"
+            | "agent_title"
             | "agent_unseen"
             | "agent_attention"
             | "window_agent_state"
@@ -245,6 +257,7 @@ impl<'a> ServerVars<'a> {
             pane,
             inner,
             fresh: self.fresh,
+            record: "",
             group: OnceCell::new(),
             leader: OnceCell::new(),
             members: OnceCell::new(),
@@ -333,17 +346,45 @@ impl<'a> ServerVars<'a> {
         let Some(a) = agents.get(self.pane) else {
             return String::new();
         };
+        let (state, msg, blocked, since, unseen, progress, title, rank) =
+            match (a.children.get(self.record), self.record) {
+                (Some(c), _) => (
+                    c.state,
+                    &c.msg,
+                    &c.blocked,
+                    c.since,
+                    c.unseen,
+                    c.progress,
+                    &c.title,
+                    agents::rank_of(c.state, c.unseen),
+                ),
+                (None, "") => (
+                    a.state,
+                    &a.msg,
+                    &a.blocked,
+                    a.since,
+                    a.unseen,
+                    a.progress,
+                    &a.title,
+                    agents::rank(a),
+                ),
+                (None, _) => return String::new(),
+            };
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
         match name {
-            "agent_kind" => a.kind.clone().unwrap_or_default(),
-            "agent_state" => a.state.as_str().to_string(),
-            "agent_msg" => a.msg.clone().unwrap_or_default(),
-            "agent_blocked_kind" => a.blocked.clone().unwrap_or_default(),
+            "agent_kind" => text(&a.kind),
+            "agent_state" => state.as_str().to_string(),
+            "agent_msg" => text(msg),
+            "agent_blocked_kind" => text(blocked),
             "agent_since" => std::time::Instant::now()
-                .saturating_duration_since(a.since)
+                .saturating_duration_since(since)
                 .as_secs()
                 .to_string(),
-            "agent_unseen" => flag(a.unseen),
-            _ => flag(needs_you(a)),
+            "agent_id" => self.record.to_string(),
+            "agent_progress" => progress.map(|p| p.to_string()).unwrap_or_default(),
+            "agent_title" => text(title),
+            "agent_unseen" => flag(unseen),
+            _ => flag(rank <= Rank::Unseen),
         }
     }
 

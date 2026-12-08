@@ -13,6 +13,7 @@ pub mod layouts;
 pub mod lua;
 pub mod open;
 pub mod pack;
+pub mod pane_cli;
 pub mod paths;
 pub mod protocol;
 pub mod remote;

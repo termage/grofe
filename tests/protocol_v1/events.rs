@@ -86,6 +86,9 @@ pub fn event_samples() -> Vec<Event> {
             old: Some("working".into()),
             new: Some("blocked".into()),
             msg: None,
+            id: String::new(),
+            progress: None,
+            title: None,
         },
         Event::OpenUrl {
             url: "https://example.com/a".into(),
@@ -167,6 +170,23 @@ pub fn event_extras() -> Vec<(&'static str, Event)> {
                 old: None,
                 new: Some("blocked".into()),
                 msg: Some("needs you".into()),
+                id: String::new(),
+                progress: None,
+                title: None,
+            },
+        ),
+        (
+            "event-agent-changed-record",
+            Event::AgentChanged {
+                pane: PaneId(4),
+                uid: "01JABCDEFGHJKMNPQRSTVWXYZ0".into(),
+                kind: Some("cargo".into()),
+                old: None,
+                new: Some("working".into()),
+                msg: None,
+                id: "build/test".into(),
+                progress: Some(42),
+                title: Some("Tests".into()),
             },
         ),
         (

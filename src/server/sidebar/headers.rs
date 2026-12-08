@@ -5,7 +5,7 @@
 use super::{Row, State, jobs};
 use crate::cmd::expand;
 use crate::server::agents::worktree::{self, Block};
-use crate::server::agents::{Rank, rank};
+use crate::server::agents::{Rank, rank, rank_of};
 use crate::server::dispatch::agent;
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::types::{ClientId, PaneId};
@@ -14,6 +14,14 @@ use crate::types::{ClientId, PaneId};
 pub(super) struct Header {
     pub rank: Rank,
     pub agents: usize,
+}
+
+/// What a child record's entry shows: its state, its name line (after the
+/// glyph) and its detail line.
+pub(super) struct ChildLine {
+    pub rank: Rank,
+    pub name: String,
+    pub detail: String,
 }
 
 /// Position of `r` in the roll-up: lower is more urgent. A done agent that
@@ -84,6 +92,7 @@ fn header(state: &State, label: String, panes: impl Iterator<Item = PaneId>) -> 
             rank: most_urgent(panes.iter().filter_map(|p| state.agents.get(*p)).map(rank)),
             agents: panes.len(),
         }),
+        child: None,
     }
 }
 
@@ -157,23 +166,47 @@ fn entries<'a>(
     } else {
         format!("{}:", s.name)
     };
-    s.panes.iter().map(move |&pane| {
+    s.panes.iter().flat_map(move |&pane| {
         let window = agent::pane_format(state, pane, "agent-sidebar-format");
         let label = match branch {
             Some(b) => format!("{b} · {window}"),
             None => format!("{prefix}{window}"),
         };
-        Row {
+        let root = Row {
             pane: Some(pane),
             label,
             header: None,
-        }
+            child: None,
+        };
+        let kids = state
+            .agents
+            .records(pane)
+            .into_iter()
+            .filter_map(move |(id, c)| {
+                let c = c?;
+                Some(Row {
+                    pane: Some(pane),
+                    label: String::new(),
+                    header: None,
+                    child: Some(ChildLine {
+                        rank: rank_of(c.state, c.unseen),
+                        name: format!("   {}", c.name(&id)),
+                        detail: c.detail(),
+                    }),
+                })
+            });
+        std::iter::once(root).chain(kids)
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{lines, report, screen, setup, strip_of};
+    use super::super::{SidebarOp, set};
     use super::*;
+    use crate::server::agents::AgentState;
+    use crate::server::pane::SnapCell;
+    use std::time::Instant;
 
     #[test]
     fn the_roll_up_follows_blocked_done_working_idle() {
@@ -189,5 +222,47 @@ mod tests {
             Rank::Blocked
         );
         assert_eq!(top(&[]), Rank::Idle);
+    }
+
+    /// Golden: a child record under its pane's row, indented, with its title
+    /// (emoji and a combining mark), state and progress, and the root's own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sidebar_children_progress() {
+        use crate::server::agents::Extra;
+        let (mut state, client, p, _out) = setup(160);
+        set(&mut state, client, SidebarOp::On).expect("on");
+        let now = Instant::now();
+        let root = report(AgentState::Working, Some("busy"));
+        state
+            .agents
+            .decorate(p[2], &root, &Extra::new("", Some(7), None));
+        for (id, st, progress, title) in [
+            (
+                "deploy",
+                AgentState::Working,
+                Some(42),
+                Some("🚀 De\u{301}ploiement"),
+            ),
+            ("deploy/db", AgentState::Blocked, None, None),
+        ] {
+            let mut r = report(st, None);
+            r.blocked = (st == AgentState::Blocked).then(|| "auth".to_string());
+            state
+                .agents
+                .apply_child(p[2], &r, &Extra::new(id, progress, title), true, None, now);
+        }
+        let shown: Vec<String> = strip_of(&lines(&state, client, 160))
+            .iter()
+            .map(|l| l.trim_end().to_string())
+            .collect();
+        insta::assert_snapshot!("sidebar_children_progress", shown.join("\n"));
+        let drawn = screen(&state, client, 160);
+        let marks: Vec<&SnapCell> = drawn
+            .cells
+            .iter()
+            .filter(|c| !c.zerowidth.is_empty())
+            .collect();
+        assert_eq!((marks.len(), marks[0].c), (1, 'e'));
+        assert_eq!(marks[0].zerowidth, ['\u{301}']);
     }
 }

@@ -67,6 +67,7 @@ const GEMINI: Kind = Kind {
     ],
 };
 
+const SKILL_KINDS: &[&str] = &["claude", "codex"];
 const KINDS: &[&str] = &["claude", "codex", "opencode", "pi", "gemini"];
 
 const PLUGIN_MARKER: &str = "// grofe: managed by `grofe agent setup opencode`";
@@ -506,6 +507,41 @@ fn status(path_of: &dyn Fn(&str) -> Option<PathBuf>, on_path: &dyn Fn(&str) -> b
     s
 }
 
+/// The marker line of a skill file grofe owns.
+const SKILL_MARKER: &str = "<!-- grofe-managed:";
+const SKILL: &str = include_str!("../skills/grofe/SKILL.md");
+
+/// Where `kind`'s skill lives, beside its config.
+fn skill_path(kind: &str) -> Option<PathBuf> {
+    let config = kind_path(kind)?;
+    Some(config.parent()?.join("skills/grofe/SKILL.md"))
+}
+
+fn skill_owned(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|s| s.lines().any(|l| l.starts_with(SKILL_MARKER)))
+}
+
+/// `installed`, `not installed` or `user-owned`.
+fn skill_state(path: &Path) -> &'static str {
+    match (path.exists(), skill_owned(path)) {
+        (false, _) => "not installed",
+        (true, true) => "installed",
+        (true, false) => "user-owned",
+    }
+}
+
+/// Writes the skill unless the file is the user's.
+fn setup_skill(kind: &str, out: &mut dyn Write) -> Result<(), String> {
+    let path = skill_path(kind).ok_or("no HOME for the skill")?;
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    if skill_state(&path) == "user-owned" {
+        return writeln!(out, "{} is not grofe's: left alone", path.display()).map_err(io);
+    }
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(io)?;
+    std::fs::write(&path, SKILL).map_err(io)?;
+    writeln!(out, "{}: installed", path.display()).map_err(io)
+}
+
 fn binary_on_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
@@ -519,16 +555,18 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let usage = "grofe: usage: agent setup <kind> [--dry-run] [--remove] [--yes] | --status";
+    let usage = "grofe: usage: agent setup <kind> [--dry-run] [--remove] [--yes] | --skill claude|codex | --status";
     let mut opts = Opts::default();
     let mut kind = None;
     let mut want_status = false;
+    let mut want_skill = false;
     for a in args {
         match a.as_str() {
             "--dry-run" => opts.dry_run = true,
             "--remove" => opts.remove = true,
             "--yes" | "-y" => opts.yes = true,
             "--status" => want_status = true,
+            "--skill" => want_skill = true,
             f if f.starts_with('-') => {
                 eprintln!("grofe: unknown flag {f}");
                 return ExitCode::FAILURE;
@@ -542,7 +580,27 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     if want_status {
         print!("{}", status(&kind_path, &binary_on_path));
+        for k in SKILL_KINDS {
+            if let Some(p) = skill_path(k) {
+                println!("{k} skill: {}", skill_state(&p));
+            }
+        }
         return ExitCode::SUCCESS;
+    }
+    if want_skill {
+        return match kind.as_deref() {
+            Some(k) if SKILL_KINDS.contains(&k) => match setup_skill(k, &mut std::io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("grofe: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+            _ => {
+                eprintln!("{usage}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let kind = match kind.as_deref() {
         Some("pi") => {

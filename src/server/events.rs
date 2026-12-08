@@ -494,12 +494,21 @@ fn mark_agents_seen(state: &mut State) {
 /// `agent-changed` for `pane` (spec §10): `old` and `new` are the state
 /// names, null for no record.
 pub(crate) fn emit_agent_changed(state: &mut State, pane: PaneId, change: &agents::Change) {
+    emit_agent_event(state, pane, "", change);
+    crate::server::hooks::agent_changed(state, pane);
+    dispatch::agent_control::state_changed(state, pane, change);
+}
+
+/// The `agent-changed` event for the record `id` of `pane` (`""` is the root);
+/// its progress and title are the record's now.
+pub(crate) fn emit_agent_event(state: &mut State, pane: PaneId, id: &str, change: &agents::Change) {
     let uid = state
         .model
         .panes
         .get(&pane)
         .map(|p| p.uid.clone())
         .unwrap_or_default();
+    let (progress, title) = state.agents.decoration(pane, id);
     state.events.emit(Event::AgentChanged {
         pane,
         uid,
@@ -507,9 +516,10 @@ pub(crate) fn emit_agent_changed(state: &mut State, pane: PaneId, change: &agent
         old: change.old.map(|s| s.as_str().to_string()),
         new: change.new.map(|s| s.as_str().to_string()),
         msg: change.msg.clone(),
+        id: id.to_string(),
+        progress,
+        title,
     });
-    crate::server::hooks::agent_changed(state, pane);
-    dispatch::agent_control::state_changed(state, pane, change);
 }
 
 #[cfg(test)]

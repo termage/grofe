@@ -50,18 +50,21 @@ fn now_micros() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
 }
 
-/// One line per agent pane, most urgent first.
+/// One line per record of each agent pane, most urgent pane first, a pane's
+/// root before its children.
 fn list(state: &State, format: &str) -> String {
-    state
-        .agents
-        .by_urgency()
-        .into_iter()
-        .filter(|p| state.model.panes.contains_key(p))
-        .map(|p| {
-            let vars = FormatCtx::new(&state.model, p);
-            format!("{}\n", expand(format, &ServerVars::fresh(state, p, &vars)))
-        })
-        .collect()
+    let mut out = String::new();
+    for p in state.agents.by_urgency() {
+        if !state.model.panes.contains_key(&p) {
+            continue;
+        }
+        let vars = FormatCtx::new(&state.model, p);
+        for (id, _) in state.agents.records(p) {
+            let vars = ServerVars::fresh(state, p, &vars).for_record(&id);
+            out += &format!("{}\n", expand(format, &vars));
+        }
+    }
+    out
 }
 
 /// Jumps to the most urgent pane that needs attention, oldest first

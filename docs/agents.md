@@ -264,8 +264,42 @@ says why: `exit N`, `timed out after Nms`, or the text of the failed spawn.
 - **Reports from anything:** a script can call
   `grofe agent report <state> [--kind k] [--msg text] [--blocked permission|question|auth]`
   from inside a grofe pane. Outside one, or with no server, it does nothing.
-- **OSC 7501**, for programs that speak it:
-  `ESC ] 7501 ; state=blocked:kind=permission:msg=<base64> ST`.
+- **OSC 7501**, for programs that speak it: grofe reads the
+  [Program Status Protocol 0.4](https://superlogical.com/rex/docs/build/program-status),
+  so a program written for Rex reports to grofe too:
+  `ESC ] 7501 ; state=blocked:kind=permission:msg=<base64> ST`, ended by BEL or
+  `ESC \`, also inside a tmux passthrough. The body is `key=value` pairs joined
+  by `:`; a pair without `=` is skipped, an unknown key ignored and a repeated
+  key takes its last value. A payload over 4096 bytes (the `7501;` counts) is dropped whole.
+
+  | Key | Value |
+  |---|---|
+  | `state` | `idle`, `working`, `done`, `blocked`, `error` or `clear`; anything else drops the report |
+  | `id` | a record path such as `build/test`; segments match `[A-Za-z0-9_.+-]{1,32}`, an invalid path drops the report; empty, `/` and `root` mean the pane's own record |
+  | `kind` | what a `blocked` record waits on: `permission`, `question` or `auth` |
+  | `progress` | `0` to `100`, kept on `working` and `blocked` records and shown as `NN%` in the sidebar and picker; anything else is ignored |
+  | `title` | base64 text of at most 192 bytes |
+  | `msg` | base64 text of at most 2048 bytes |
+  | `app` | the agent kind, for a record that has none |
+
+  `title` and `msg` are UTF-8 (base64 padding is optional); one that fails to
+  decode, is too long or holds a control character is dropped and the rest of
+  the report is kept. Each report replaces its record completely, so a
+  `working` report without `title` clears an earlier title. `state=clear`
+  removes the record and every record below it.
+
+  A report with an `id` makes a child record under the pane's own (which it
+  creates when the pane has none). Children show in the sidebar and picker
+  under their pane's row, indented, and the pane's state is the most urgent of
+  its records: blocked, then error, then a done one you have not seen, then
+  working, then idle, then a done one you have seen. A pane keeps at most 256
+  records; the 257th is dropped. Each record is bound to the foreground
+  process when its report arrives. A `working` or `blocked` record goes when
+  that process exits or the shell starts a new prompt (OSC 133 `A`); `done`,
+  `error` and `idle` records stay.
+
+  The query `ESC ] 7501 ; ? ST` is answered
+  `ESC ] 7501 ; ?:states=idle,working,done,blocked,error,clear:kinds=permission,question,auth ESC \`.
 - **By program name:** the foreground program is matched against each kind's
   `match` list (looking through `node`, `npx`, `uv` and similar launchers). A
   bell or an OSC 9/777 notification from an agent that sends no reports marks
@@ -393,6 +427,7 @@ For your own status line or scripts:
 |---|---|
 | `agent_kind`, `agent_state`, `agent_msg`, `agent_blocked_kind` | the pane's agent; empty when none |
 | `agent_since` | seconds in the current state |
+| `agent_id`, `agent_progress`, `agent_title` | the OSC 7501 record's `id` (empty for the pane's own), `progress` and `title` |
 | `agent_unseen`, `agent_attention` | `1` or `0` |
 | `window_agent_state`, `session_agent_state` | the most urgent state in the window or session |
 | `agents_total`, `agents_blocked`, `agents_working`, `agents_attention` | counts |
@@ -400,4 +435,5 @@ For your own status line or scripts:
 | `agents_badge` | for example `⏸2 ✓1`; empty when nothing needs you |
 
 `grofe agent list -F '#{agent_kind} #{agent_state} #{agent_msg}'` prints one
-line per agent, most urgent first.
+line per record of each agent pane, most urgent pane first, a pane's own record
+before its OSC 7501 children (`#{agent_id}` tells them apart).
