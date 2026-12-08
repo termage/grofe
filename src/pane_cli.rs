@@ -117,10 +117,9 @@ fn run_cmd(socket: &Path, args: &[String]) -> Result<u8, Fail> {
     if command.is_empty() {
         return Err(bad("missing CMD"));
     }
-    if label
-        .as_deref()
-        .is_some_and(|l| l.is_empty() || l.contains(':') || l.contains(char::is_whitespace))
-    {
+    if label.as_deref().is_some_and(|l| {
+        l.is_empty() || l.starts_with('%') || l.contains(':') || l.contains(char::is_whitespace)
+    }) {
         return Err(bad("a label has no spaces or colons"));
     }
     let dirs: &[&str] = match split.as_deref() {

@@ -99,6 +99,7 @@ fn labels_missing_ambiguous_taken_and_bad() {
     for bad in [
         &["pane", "run", "--bogus", "--", "true"][..],
         &["pane", "run", "--label", "a b", "--", "true"],
+        &["pane", "run", "--label", "%x", "--", "true"],
         &["pane", "run", "--label", "z"],
     ] {
         assert_eq!(code(&srv.run(bad)), 2, "{bad:?}");
