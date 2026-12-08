@@ -1,11 +1,12 @@
 //! Server-side agent entry point: the one place reports, bells and jumps
 //! reach the agent store (spec §2.2 to §2.6, §5.2).
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cmd::{FormatVars, expand};
 use crate::config::Resolved;
 use crate::protocol::ClientCtx;
+use crate::server::agents::osc::{self, Osc7501};
 use crate::server::agents::{AgentState, Change, Extra, Report, ReportState, Source, kinds};
 use crate::server::dispatch::options::{FormatCtx, ServerVars};
 use crate::server::notify::{Raised, desktop};
@@ -56,6 +57,7 @@ pub(crate) fn apply(state: &mut State, pane: PaneId, r: Report) {
 /// [`apply`] for a report that came from an OSC 7501 sequence: for the
 /// pane's root record, or for the child record `x.id` names.
 pub(crate) fn apply_osc(state: &mut State, pane: PaneId, r: Report, x: Extra) {
+    sweep_ended(state, pane);
     if x.id.is_empty() {
         apply_from(state, pane, r, Source::Osc, Some(&x));
     } else {
@@ -64,12 +66,13 @@ pub(crate) fn apply_osc(state: &mut State, pane: PaneId, r: Report, x: Extra) {
 }
 
 /// Makes sure `pane` has a live record of `kind`, bound to its foreground
-/// process. True when it was just made.
+/// process. True when it was just made. A record OSC 7501 made is never
+/// stale: its running records end with their own processes.
 fn ensure_record(state: &mut State, pane: PaneId, kind: &str, now: Instant) -> bool {
     let missing = state
         .agents
         .get(pane)
-        .is_none_or(|a| a.binding.is_some_and(|b| !b.alive()));
+        .is_none_or(|a| a.source != Some(Source::Osc) && a.binding.is_some_and(|b| !b.alive()));
     if missing {
         let binding = foreground_binding(state, pane);
         state.agents.ensure(pane, kind, binding, now);
@@ -90,6 +93,9 @@ fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Opt
     if !state.agents_enabled || !state.model.panes.contains_key(&pane) {
         return;
     }
+    if state.agents.is_late(pane, r.ts) {
+        return;
+    }
     let now = Instant::now();
     let made = r.state != ReportState::Clear
         && ensure_record(state, pane, r.kind.as_deref().unwrap_or_default(), now);
@@ -107,6 +113,9 @@ fn apply_from(state: &mut State, pane: PaneId, r: Report, source: Source, x: Opt
     let change = state.agents.apply(pane, r, seen, now);
     if change.is_some() || first {
         state.agents.set_source(pane, source);
+    }
+    if x.is_some() {
+        state.agents.bind(pane, foreground_binding(state, pane));
     }
     let change = match (change, made) {
         (Some(c), true) => Some(Change { old: None, ..c }),
@@ -155,14 +164,55 @@ fn apply_child(state: &mut State, pane: PaneId, r: &Report, x: &Extra) {
         }
     }
     let seen = is_seen(state, pane);
-    let changes = state.agents.apply_child(pane, r, x, seen, now);
+    let binding = foreground_binding(state, pane);
+    let changes = state.agents.apply_child(pane, r, x, seen, binding, now);
     records_changed(state, pane, changes);
 }
 
 /// A new prompt on `pane`: its `working` and `blocked` records are dropped.
 pub(crate) fn prompt(state: &mut State, pane: PaneId) {
-    let dropped = state.agents.drop_running(pane);
+    let dropped = state.agents.drop_running(pane, true);
     records_changed(state, pane, dropped);
+}
+
+/// Drops the `working` and `blocked` records of `pane` whose process is gone.
+pub(crate) fn sweep_ended(state: &mut State, pane: PaneId) {
+    let dropped = state.agents.drop_running(pane, false);
+    records_changed(state, pane, dropped);
+}
+
+/// An OSC 7501 body from `pane`: a query is answered on its input, a report
+/// is applied.
+pub(crate) fn on_status(state: &mut State, pane: PaneId, body: &[u8]) {
+    match osc::parse(body) {
+        Some(Osc7501::Query) => {
+            if let Some(p) = state.model.panes.get(&pane) {
+                let _ = p.handle.enqueue_input(osc::QUERY_REPLY.to_vec());
+            }
+        }
+        Some(Osc7501::Report {
+            state: report_state,
+            blocked,
+            msg,
+            app,
+            extra,
+        }) => {
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_micros() as u64);
+            let report = Report {
+                state: report_state,
+                // `app` names the kind only for a record that has none (spec §3.2).
+                kind: app.filter(|_| state.agents.get(pane).is_none_or(|a| a.kind.is_none())),
+                msg,
+                blocked,
+                session_id: None,
+                ts,
+            };
+            apply_osc(state, pane, report, extra);
+        }
+        None => {}
+    }
 }
 
 /// Announces records that changed or went (`""` is the root): each as an

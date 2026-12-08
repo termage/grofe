@@ -223,10 +223,7 @@ fn with_children(
                 age(c.since),
                 format!("  {}", c.name(&id)),
                 String::new(),
-                c.blocked
-                    .clone()
-                    .or_else(|| c.msg.clone())
-                    .unwrap_or_default(),
+                c.what().unwrap_or_default().to_string(),
                 String::new(),
             ]);
         }
@@ -589,7 +586,9 @@ mod tests {
             .decorate(p1, &root, &Extra::new("", Some(9), None));
         let r = report(AgentState::Working, None);
         let x = Extra::new("build", Some(42), Some("Build"));
-        state.agents.apply_child(p1, &r, &x, true, Instant::now());
+        state
+            .agents
+            .apply_child(p1, &r, &x, true, None, Instant::now());
         open(&mut state, client).expect("open");
         let text = screen_text(&state, client);
         let line = |word: &str| text.lines().position(|l| l.contains(word));

@@ -143,9 +143,12 @@ fn status_drop_on_prompt() {
 #[test]
 fn status_drop_on_exit() {
     let f = Fx::new();
+    f.report(&["state=done:id=keep"]);
+    f.wait_records("#{agent_id}", &["", "keep"]);
     f.type_line(r#"sh -c 'printf "\033]7501;state=working:id=job\033\\\\"; sleep 1; exit 0'"#);
-    f.wait_records("#{agent_id}", &["", "job"]);
-    f.wait_records("#{agent_id}", &[]);
+    f.wait_records("#{agent_id}", &["", "job", "keep"]);
+    // The running record ends with its process; the done one never does.
+    f.wait_records("#{agent_id}:#{agent_state}", &[":idle", "keep:done"]);
 }
 
 #[test]

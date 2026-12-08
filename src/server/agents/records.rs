@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use super::{AgentState, Agents, Change, Extra, Report, ReportState, Source, sanitize};
+use crate::server::resume::Binding;
 use crate::types::PaneId;
 
 /// A record under a pane's root record (an OSC 7501 report with an `id`).
@@ -16,6 +17,13 @@ pub(crate) struct Child {
     pub progress: Option<u8>,
     pub since: Instant,
     pub unseen: bool,
+    /// The pane's foreground process when the report arrived.
+    pub binding: Option<Binding>,
+}
+
+/// Whether `binding` names a process that has exited.
+fn gone(binding: Option<Binding>) -> bool {
+    binding.is_some_and(|b| !b.alive())
 }
 
 impl Child {
@@ -85,6 +93,7 @@ impl Agents {
         r: &Report,
         x: &Extra,
         seen: bool,
+        binding: Option<Binding>,
         now: Instant,
     ) -> Vec<(String, Change)> {
         let Some(a) = self.map.get_mut(&pane) else {
@@ -125,6 +134,7 @@ impl Agents {
                 _ if moved => !seen,
                 _ => prev.is_some_and(|p| p.unseen),
             },
+            binding,
         };
         let old = prev.map(|p| p.state);
         let changed = prev != Some(&next);
@@ -136,41 +146,61 @@ impl Agents {
         }
     }
 
-    /// A new prompt or the foreground process's exit: drop the pane's
-    /// `working` and `blocked` records. A running root OSC 7501 made goes too
-    /// when nothing is left under it, and so does a root only a child report
-    /// made (one that never reported itself); a running one with children
-    /// falls back to `idle`. Each drop is returned with its `id`.
-    pub(crate) fn drop_running(&mut self, pane: PaneId) -> Vec<(String, Change)> {
+    /// Drops the pane's `working` and `blocked` records: all of them on a new
+    /// prompt, else those whose bound process has exited. `done`, `error` and
+    /// `idle` records stay. A running root OSC 7501 made goes with them when
+    /// nothing is left under it, else it falls back to `idle`. Each drop is
+    /// returned with its `id`.
+    pub(crate) fn drop_running(&mut self, pane: PaneId, prompt: bool) -> Vec<(String, Change)> {
         let Some(a) = self.map.get_mut(&pane) else {
             return Vec::new();
         };
         let kind = a.kind.clone();
-        let gone = |old, new| Change::of(Some(old), new, kind.clone(), None);
+        let ended = |state, binding| is_running(state) && (prompt || gone(binding));
+        let went = |old, new| Change::of(Some(old), new, kind.clone(), None);
         let mut dropped = Vec::new();
         a.children.retain(|id, c| {
-            let keep = !is_running(c.state);
+            let keep = !ended(c.state, c.binding);
             if !keep {
-                dropped.push((id.clone(), gone(c.state, None)));
+                dropped.push((id.clone(), went(c.state, None)));
             }
             keep
         });
-        if a.source != Some(Source::Osc) {
-            return dropped;
-        }
-        // ponytail: the record loses its binding, so a later report on a
-        // surviving root is not swept when its own process exits.
-        a.binding = None;
-        let (old, bare) = (a.state, a.children.is_empty());
-        if bare && (is_running(old) || !a.reported) {
-            self.remove(pane);
-            dropped.push((String::new(), gone(old, None)));
-        } else if is_running(old) {
-            (a.state, a.blocked, a.msg) = (AgentState::Idle, None, None);
-            (a.progress, a.title) = (None, None);
-            dropped.push((String::new(), gone(old, Some(AgentState::Idle))));
+        if a.source == Some(Source::Osc) && ended(a.state, a.binding) {
+            let old = a.state;
+            if a.children.is_empty() {
+                self.remove(pane);
+                dropped.push((String::new(), went(old, None)));
+            } else {
+                (a.state, a.blocked, a.msg) = (AgentState::Idle, None, None);
+                (a.progress, a.title) = (None, None);
+                dropped.push((String::new(), went(old, Some(AgentState::Idle))));
+            }
         }
         dropped
+    }
+
+    /// Whether the sweep still has something to watch in the pane: a record
+    /// of its own bound to a process, or what OSC 7501 reported running.
+    pub(crate) fn watching(&self, pane: PaneId) -> bool {
+        self.map.get(&pane).is_some_and(|a| {
+            let running = |state, binding: Option<Binding>| is_running(state) && binding.is_some();
+            match a.source {
+                Some(Source::Osc) => {
+                    running(a.state, a.binding)
+                        || a.children.values().any(|c| running(c.state, c.binding))
+                }
+                _ => a.binding.is_some(),
+            }
+        })
+    }
+
+    /// Binds the pane's root record to its foreground process, as the OSC
+    /// 7501 report that just arrived found it.
+    pub(crate) fn bind(&mut self, pane: PaneId, binding: Option<Binding>) {
+        if let Some(a) = self.map.get_mut(&pane) {
+            a.binding = binding;
+        }
     }
 
     /// The removal of every child of `pane`, for when its root goes.
@@ -216,7 +246,14 @@ mod tests {
     /// A pane with a root record and the child `id` in `state`.
     fn with_child(id: &str, state: AgentState) -> (Agents, Instant) {
         let (mut ag, now) = with(AgentState::Working, 1);
-        ag.apply_child(P, &set(state, 2), &Extra::new(id, None, None), true, now);
+        ag.apply_child(
+            P,
+            &set(state, 2),
+            &Extra::new(id, None, None),
+            true,
+            None,
+            now,
+        );
         (ag, now)
     }
 
@@ -225,14 +262,14 @@ mod tests {
     }
 
     fn put(ag: &mut Agents, st: AgentState, x: &Extra, seen: bool, now: Instant) {
-        ag.apply_child(P, &set(st, 3), x, seen, now);
+        ag.apply_child(P, &set(st, 3), x, seen, None, now);
     }
 
     #[test]
     fn a_child_is_replaced_whole_by_each_report() {
         let (mut ag, now) = with(AgentState::Working, 1);
         let x = Extra::new("a/b", Some(40), Some("build"));
-        let got = ag.apply_child(P, &set(AgentState::Working, 2), &x, true, now);
+        let got = ag.apply_child(P, &set(AgentState::Working, 2), &x, true, None, now);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].0.as_str(), got[0].1.old), ("a/b", None));
         let got = &ag.get(P).unwrap().children["a/b"];
@@ -241,11 +278,11 @@ mod tests {
             (Some(40), Some("build"))
         );
         let bare = Extra::new("a/b", None, None);
-        let c = ag.apply_child(P, &set(AgentState::Working, 3), &bare, true, now);
+        let c = ag.apply_child(P, &set(AgentState::Working, 3), &bare, true, None, now);
         assert_eq!(c.len(), 1, "the lost progress and title are a change");
         let got = &ag.get(P).unwrap().children["a/b"];
         assert_eq!((got.progress, got.title.clone()), (None, None));
-        let c = ag.apply_child(P, &set(AgentState::Working, 4), &bare, true, now);
+        let c = ag.apply_child(P, &set(AgentState::Working, 4), &bare, true, None, now);
         assert!(c.is_empty());
         assert_eq!(ids(&ag), ["", "a/b"]);
     }
@@ -264,19 +301,19 @@ mod tests {
         }
         let clear = report(ReportState::Clear, 4);
         let a = Extra::new("a", None, None);
-        let gone = ag.apply_child(P, &clear, &a, true, now);
+        let gone = ag.apply_child(P, &clear, &a, true, None, now);
         let mut names: Vec<_> = gone.iter().map(|(id, c)| (id.as_str(), c.new)).collect();
         names.sort_by_key(|n| n.0);
         assert_eq!(names, [("a", None), ("a/b", None)]);
         assert_eq!(ids(&ag), ["", "ab"]);
-        assert!(ag.apply_child(P, &clear, &a, true, now).is_empty());
+        assert!(ag.apply_child(P, &clear, &a, true, None, now).is_empty());
     }
 
     #[test]
     fn clearing_an_id_with_no_record_of_its_own_still_clears_below_it() {
         let (mut ag, now) = with_child("a/b", AgentState::Working);
         let clear = report(ReportState::Clear, 4);
-        let gone = ag.apply_child(P, &clear, &Extra::new("a", None, None), true, now);
+        let gone = ag.apply_child(P, &clear, &Extra::new("a", None, None), true, None, now);
         assert_eq!(gone.len(), 1);
         assert_eq!(ids(&ag), [""]);
     }
@@ -307,14 +344,14 @@ mod tests {
         // An existing record can still be replaced, and room comes back.
         let x = Extra::new("c0", None, None);
         assert_eq!(
-            ag.apply_child(P, &set(AgentState::Working, 3), &x, true, now)
+            ag.apply_child(P, &set(AgentState::Working, 3), &x, true, None, now)
                 .len(),
             1
         );
-        ag.apply_child(P, &report(ReportState::Clear, 4), &x, true, now);
+        ag.apply_child(P, &report(ReportState::Clear, 4), &x, true, None, now);
         let y = Extra::new("new", None, None);
         assert_eq!(
-            ag.apply_child(P, &set(AgentState::Idle, 5), &y, true, now)
+            ag.apply_child(P, &set(AgentState::Idle, 5), &y, true, None, now)
                 .len(),
             1
         );
@@ -389,7 +426,7 @@ mod tests {
         ] {
             put(&mut ag, st, &Extra::new(id, None, None), true, now);
         }
-        let dropped = ag.drop_running(P);
+        let dropped = ag.drop_running(P, true);
         let mut gone: Vec<_> = dropped.iter().map(|(id, c)| (id.as_str(), c.new)).collect();
         gone.sort_by_key(|g| g.0);
         assert_eq!(
@@ -397,11 +434,17 @@ mod tests {
             [("", Some(AgentState::Idle)), ("run", None), ("wait", None)]
         );
         assert_eq!(ids(&ag), ["", "bad", "ok"]);
-        assert!(ag.drop_running(P).is_empty());
+        assert!(ag.drop_running(P, true).is_empty());
     }
 
+    /// A process that is not there.
+    const GONE: Option<Binding> = Some(Binding {
+        pid: i32::MAX,
+        start_time: 1,
+    });
+
     #[test]
-    fn a_root_only_a_child_made_goes_with_its_last_child_but_an_explicit_idle_stays() {
+    fn a_root_a_child_made_and_an_explicit_idle_root_both_stay_when_the_child_goes() {
         let (mut ag, now) = (Agents::default(), Instant::now());
         ag.ensure(P, "", None, now);
         ag.set_source(P, Source::Osc);
@@ -412,32 +455,60 @@ mod tests {
             true,
             now,
         );
-        assert_eq!(ag.drop_running(P).len(), 2);
-        assert!(ag.get(P).is_none());
-
-        let (mut ag, now) = with(AgentState::Idle, 1);
-        ag.set_source(P, Source::Osc);
-        put(
-            &mut ag,
-            AgentState::Working,
-            &Extra::new("a", None, None),
-            true,
-            now,
-        );
-        assert_eq!(ag.drop_running(P).len(), 1);
-        assert_eq!(ag.get(P).unwrap().state, AgentState::Idle);
+        assert_eq!(ag.drop_running(P, true).len(), 1);
+        assert_eq!(ids(&ag), [""]);
 
         let (mut ag, _) = with(AgentState::Done, 1);
         ag.set_source(P, Source::Osc);
-        assert!(ag.drop_running(P).is_empty());
+        assert!(ag.drop_running(P, true).is_empty());
         assert!(ag.get(P).is_some());
+    }
+
+    #[test]
+    fn running_records_end_with_their_process_and_the_rest_stay() {
+        let (mut ag, now) = with(AgentState::Idle, 1);
+        ag.set_source(P, Source::Osc);
+        let live = Binding::of(std::process::id() as i32);
+        for (id, st, binding) in [
+            ("dead-run", AgentState::Working, GONE),
+            ("dead-wait", AgentState::Blocked, GONE),
+            ("dead-done", AgentState::Done, GONE),
+            ("dead-err", AgentState::Error, GONE),
+            ("live-run", AgentState::Working, live),
+        ] {
+            let x = Extra::new(id, None, None);
+            ag.apply_child(P, &set(st, 3), &x, true, binding, now);
+        }
+        assert!(ag.watching(P));
+        let mut gone: Vec<_> = ag.drop_running(P, false).into_iter().map(|g| g.0).collect();
+        gone.sort();
+        assert_eq!(gone, ["dead-run", "dead-wait"]);
+        assert_eq!(ids(&ag), ["", "dead-done", "dead-err", "live-run"]);
+        // Only a running record with a process is worth watching.
+        ag.drop_running(P, true);
+        assert!(!ag.watching(P));
+    }
+
+    #[test]
+    fn a_stale_root_replaced_keeps_what_was_reported_below_it() {
+        let (mut ag, now) = with(AgentState::Working, 1);
+        ag.bind(P, GONE);
+        put(
+            &mut ag,
+            AgentState::Done,
+            &Extra::new("kept", None, None),
+            true,
+            now,
+        );
+        assert!(ag.ensure(P, "claude", Binding::of(std::process::id() as i32), now));
+        assert_eq!(ids(&ag), ["", "kept"]);
     }
 
     #[test]
     fn a_dropped_running_root_with_nothing_left_takes_the_record_with_it() {
         let (mut ag, _) = with(AgentState::Working, 1);
         ag.set_source(P, Source::Osc);
-        let gone = ag.drop_running(P);
+        let gone = ag.drop_running(P, true);
         assert_eq!(
             gone.iter()
                 .map(|(id, c)| (id.as_str(), c.new))
@@ -450,7 +521,7 @@ mod tests {
     #[test]
     fn a_root_that_did_not_come_from_osc_stays() {
         let (mut ag, _) = with(AgentState::Working, 1);
-        assert!(ag.drop_running(P).is_empty());
+        assert!(ag.drop_running(P, true).is_empty());
         assert_eq!(ag.get(P).unwrap().state, AgentState::Working);
     }
 }

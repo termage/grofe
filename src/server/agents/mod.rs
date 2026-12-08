@@ -187,11 +187,15 @@ pub struct Agents {
 }
 
 impl Agents {
+    /// Whether a report stamped `ts` is older than the pane's last: it
+    /// changes nothing.
+    pub(crate) fn is_late(&self, pane: PaneId, ts: u64) -> bool {
+        self.map.get(&pane).is_some_and(|a| ts < a.last_report)
+    }
+
     /// Apply a report. `None` when it was dropped or changed nothing.
     pub fn apply(&mut self, pane: PaneId, r: Report, seen: bool, now: Instant) -> Option<Change> {
-        if let Some(a) = self.map.get(&pane)
-            && r.ts < a.last_report
-        {
+        if self.is_late(pane, r.ts) {
             return None;
         }
         self.scan.prompted.remove(&pane);
@@ -281,6 +285,10 @@ impl Agents {
         let mut a = Agent::new(AgentState::Idle, now, binding);
         a.kind = valid_kind(kind).then(|| kind.to_string());
         self.scan.prompted.remove(&pane);
+        // What OSC 7501 reported below a stale root is not the root's to lose.
+        if let Some(old) = self.map.remove(&pane) {
+            a.children = old.children;
+        }
         self.map.insert(pane, a);
         true
     }

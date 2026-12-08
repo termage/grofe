@@ -289,12 +289,4 @@ mod tests {
         assert!(report("msg=aGk=").is_none());
         assert_eq!(parse(b"?"), Some(Osc7501::Query));
     }
-
-    #[test]
-    fn query_reply() {
-        assert_eq!(
-            QUERY_REPLY,
-            b"\x1b]7501;?:states=idle,working,done,blocked,error,clear:kinds=permission,question,auth\x1b\\"
-        );
-    }
 }

@@ -270,7 +270,7 @@ says why: `exit N`, `timed out after Nms`, or the text of the failed spawn.
   `ESC ] 7501 ; state=blocked:kind=permission:msg=<base64> ST`, ended by BEL or
   `ESC \`, also inside a tmux passthrough. The body is `key=value` pairs joined
   by `:`; a pair without `=` is skipped, an unknown key ignored and a repeated
-  key takes its last value. A sequence over 4096 bytes is dropped whole.
+  key takes its last value. A payload over 4096 bytes (the `7501;` counts) is dropped whole.
 
   | Key | Value |
   |---|---|
@@ -291,10 +291,12 @@ says why: `exit N`, `timed out after Nms`, or the text of the failed spawn.
   A report with an `id` makes a child record under the pane's own (which it
   creates when the pane has none). Children show in the sidebar and picker
   under their pane's row, indented, and the pane's state is the most urgent of
-  its records: blocked, then error, then done, then working, then idle. A
-  pane keeps at most 256 records; the 257th is dropped. A `working` or
-  `blocked` record goes when the pane's foreground process exits or the shell
-  starts a new prompt (OSC 133 `A`); `done` and `error` records stay.
+  its records: blocked, then error, then a done one you have not seen, then
+  working, then idle, then a done one you have seen. A pane keeps at most 256
+  records; the 257th is dropped. Each record is bound to the foreground
+  process when its report arrives. A `working` or `blocked` record goes when
+  that process exits or the shell starts a new prompt (OSC 133 `A`); `done`,
+  `error` and `idle` records stay.
 
   The query `ESC ] 7501 ; ? ST` is answered
   `ESC ] 7501 ; ?:states=idle,working,done,blocked,error,clear:kinds=permission,question,auth ESC \`.

@@ -303,24 +303,18 @@ fn raise_changed(state: &mut State, pane: PaneId) {
 /// bound process has exited, each as an `agent-changed` with no new state;
 /// a record OSC 7501 made drops only its `working` and `blocked` ones.
 fn sweep_agents(state: &mut State) {
-    let gone: Vec<PaneId> = state
-        .agents
-        .iter()
-        .filter(|(pane, a)| {
-            !state.model.panes.contains_key(pane) || a.binding.is_some_and(|b| !b.alive())
-        })
-        .map(|(pane, _)| pane)
-        .collect();
-    for pane in gone {
-        // What OSC 7501 reported keeps its `done` and `error` records.
-        if state.model.panes.contains_key(&pane)
-            && state
-                .agents
-                .get(pane)
-                .is_some_and(|a| a.source == Some(Source::Osc))
-        {
-            let dropped = state.agents.drop_running(pane);
-            crate::server::dispatch::agent::records_changed(state, pane, dropped);
+    let panes: Vec<PaneId> = state.agents.iter().map(|(pane, _)| pane).collect();
+    for pane in panes {
+        let here = state.model.panes.contains_key(&pane);
+        let Some(a) = state.agents.get(pane) else {
+            continue;
+        };
+        // What OSC 7501 reported keeps its `done`, `error` and `idle` records.
+        if here && a.source == Some(Source::Osc) {
+            crate::server::dispatch::agent::sweep_ended(state, pane);
+            continue;
+        }
+        if here && !a.binding.is_some_and(|b| !b.alive()) {
             continue;
         }
         let orphans = state.agents.orphans(pane);
@@ -328,13 +322,7 @@ fn sweep_agents(state: &mut State) {
             continue;
         };
         crate::server::dispatch::agent::records_changed(state, pane, orphans);
-        let change = crate::server::agents::Change {
-            old: Some(old.state),
-            new: None,
-            kind: old.kind,
-            session_changed: false,
-            msg: None,
-        };
+        let change = crate::server::agents::Change::of(Some(old.state), None, old.kind, None);
         crate::server::events::emit_agent_changed(state, pane, &change);
         crate::server::clients::redraw_all(state, std::time::Instant::now());
     }
@@ -358,7 +346,10 @@ pub(crate) fn sweep(state: &mut State) -> bool {
         .panes
         .values()
         .any(|p| p.resume_binding.is_some())
-        || state.agents.iter().any(|(_, a)| a.binding.is_some())
+        || state
+            .agents
+            .iter()
+            .any(|(pane, _)| state.agents.watching(pane))
 }
 
 /// `pane`'s process exited: its binding is checked now rather than at the

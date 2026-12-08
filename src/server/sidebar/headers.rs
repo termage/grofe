@@ -201,7 +201,12 @@ fn entries<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{lines, report, screen, setup, strip_of};
+    use super::super::{SidebarOp, set};
     use super::*;
+    use crate::server::agents::AgentState;
+    use crate::server::pane::SnapCell;
+    use std::time::Instant;
 
     #[test]
     fn the_roll_up_follows_blocked_done_working_idle() {
@@ -217,5 +222,47 @@ mod tests {
             Rank::Blocked
         );
         assert_eq!(top(&[]), Rank::Idle);
+    }
+
+    /// Golden: a child record under its pane's row, indented, with its title
+    /// (emoji and a combining mark), state and progress, and the root's own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sidebar_children_progress() {
+        use crate::server::agents::Extra;
+        let (mut state, client, p, _out) = setup(160);
+        set(&mut state, client, SidebarOp::On).expect("on");
+        let now = Instant::now();
+        let root = report(AgentState::Working, Some("busy"));
+        state
+            .agents
+            .decorate(p[2], &root, &Extra::new("", Some(7), None));
+        for (id, st, progress, title) in [
+            (
+                "deploy",
+                AgentState::Working,
+                Some(42),
+                Some("🚀 De\u{301}ploiement"),
+            ),
+            ("deploy/db", AgentState::Blocked, None, None),
+        ] {
+            let mut r = report(st, None);
+            r.blocked = (st == AgentState::Blocked).then(|| "auth".to_string());
+            state
+                .agents
+                .apply_child(p[2], &r, &Extra::new(id, progress, title), true, None, now);
+        }
+        let shown: Vec<String> = strip_of(&lines(&state, client, 160))
+            .iter()
+            .map(|l| l.trim_end().to_string())
+            .collect();
+        insta::assert_snapshot!("sidebar_children_progress", shown.join("\n"));
+        let drawn = screen(&state, client, 160);
+        let marks: Vec<&SnapCell> = drawn
+            .cells
+            .iter()
+            .filter(|c| !c.zerowidth.is_empty())
+            .collect();
+        assert_eq!((marks.len(), marks[0].c), (1, 'e'));
+        assert_eq!(marks[0].zerowidth, ['\u{301}']);
     }
 }

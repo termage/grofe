@@ -41,8 +41,6 @@ use std::sync::OnceLock;
 use base64::Engine as _;
 
 use crate::cmd::{FormatVars, expand_time};
-use crate::server::agents::Report;
-use crate::server::agents::osc::{self, Osc7501};
 use crate::server::dispatch::options::{self, FormatCtx};
 use crate::server::model::Model;
 use crate::server::pane::{PaneEventKind, marks};
@@ -776,33 +774,9 @@ pub(crate) fn on_pane_event(state: &mut State, pane: PaneId, kind: PaneEventKind
             crate::server::alerts::bell(state, window);
             crate::server::dispatch::agent::attention(state, pane, None);
         }
-        PaneEventKind::AgentStatus(body) => match osc::parse(&body) {
-            Some(Osc7501::Query) => {
-                let _ = p.handle.enqueue_input(osc::QUERY_REPLY.to_vec());
-            }
-            Some(Osc7501::Report {
-                state: report_state,
-                blocked,
-                msg,
-                app,
-                extra,
-            }) => {
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_micros() as u64);
-                let report = Report {
-                    state: report_state,
-                    // `app` names the kind only for a record that has none (spec §3.2).
-                    kind: app.filter(|_| state.agents.get(pane).is_none_or(|a| a.kind.is_none())),
-                    msg,
-                    blocked,
-                    session_id: None,
-                    ts,
-                };
-                crate::server::dispatch::agent::apply_osc(state, pane, report, extra);
-            }
-            None => {}
-        },
+        PaneEventKind::AgentStatus(body) => {
+            crate::server::dispatch::agent::on_status(state, pane, &body)
+        }
         PaneEventKind::Prompt => crate::server::dispatch::agent::prompt(state, pane),
         // As tmux 3.7b's `input_osc_52` (recorded): only under `on`, a
         // store makes a buffer and goes, with the pane's own parameter, to
@@ -1762,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn osc_length_cap() {
+    fn osc_payload_cap() {
         let osc = |len: usize| {
             let mut seq = b"\x1b]7501;state=idle:app=".to_vec();
             seq.resize(2 + len, b'a');

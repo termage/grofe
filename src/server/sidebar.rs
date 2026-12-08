@@ -11,10 +11,9 @@
 
 mod headers;
 mod jobs;
+mod text;
 use std::collections::BTreeMap;
 use std::time::Instant;
-
-use unicode_width::UnicodeWidthChar;
 
 use super::State;
 use super::agents::{Agent, Rank, rank, with_progress};
@@ -24,11 +23,12 @@ use super::dispatch::agent;
 use super::frameopts;
 use super::input::{Input, InputHook, MouseButton, MouseKind, Routed};
 use super::listview::{ListAction, ListState};
-use super::pane::{CellFlags, SnapCell};
+use super::pane::CellFlags;
 use super::render::{self, Frame, Overlay, OverlayCtx, Screen};
 use super::status::{self, Style};
 pub(crate) use crate::cmd::SidebarOp;
 use crate::types::{ClientId, PaneId};
+use text::{put_cell, put_fit, put_text};
 
 /// Per client: whether the strip was switched on or off, and its list.
 #[derive(Default)]
@@ -491,82 +491,6 @@ impl Overlay for SidebarOverlay {
     }
 }
 
-fn put_cell(screen: &mut Screen, x: usize, y: usize, c: char, style: &Style) {
-    put_with(screen, x, y, c, style, CellFlags::empty());
-}
-
-fn put_with(screen: &mut Screen, x: usize, y: usize, c: char, style: &Style, flags: CellFlags) {
-    if x >= usize::from(screen.cols) || y >= usize::from(screen.rows) {
-        return;
-    }
-    let at = y * usize::from(screen.cols) + x;
-    screen.cells[at] = SnapCell {
-        c,
-        fg: style.fg,
-        bg: style.bg,
-        flags: style.attrs | flags,
-        zerowidth: Vec::new(),
-        underline_color: style.underline_color,
-        hyperlink: None,
-    };
-}
-
-/// Draws `text` from `x`, cut at column `end` (exclusive). A wide character
-/// that does not fit whole is dropped, not split; a combining mark joins the
-/// character before it.
-/// Returns the column after the text.
-fn put_text(
-    screen: &mut Screen,
-    mut x: usize,
-    y: usize,
-    end: usize,
-    text: &str,
-    style: &Style,
-) -> usize {
-    let cols = usize::from(screen.cols);
-    let mut last: Option<usize> = None;
-    for c in text.chars() {
-        let w = match UnicodeWidthChar::width(c) {
-            Some(0) => {
-                if let Some(cell) = last.and_then(|at| screen.cells.get_mut(at)) {
-                    cell.zerowidth.push(c);
-                }
-                continue;
-            }
-            Some(w) => w,
-            None => continue,
-        };
-        if x + w > end {
-            break;
-        }
-        last = Some(y * cols + x);
-        if w == 2 {
-            put_with(screen, x, y, c, style, CellFlags::WIDE_CHAR);
-            put_with(screen, x + 1, y, ' ', style, CellFlags::WIDE_CHAR_SPACER);
-        } else {
-            put_cell(screen, x, y, c, style);
-        }
-        x += w;
-    }
-    x
-}
-
-/// As [`put_text`], but text cut at `end` ends in an ellipsis.
-fn put_fit(screen: &mut Screen, x: usize, y: usize, end: usize, text: &str, style: &Style) {
-    let room = end.saturating_sub(x);
-    let width = |t: &str| {
-        t.chars()
-            .map(|c| UnicodeWidthChar::width(c).unwrap_or(0))
-            .sum::<usize>()
-    };
-    if width(text) <= room {
-        put_text(screen, x, y, end, text, style);
-        return;
-    }
-    let at = put_text(screen, x, y, end.saturating_sub(1), text, style);
-    put_text(screen, at, y, end, "…", style);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,12 +498,13 @@ mod tests {
     use crate::server::agents::{AgentState, Report, ReportState};
     use crate::server::clients::AttachRequest;
     use crate::server::input::{Mods, Mouse, parse_key};
+    use crate::server::pane::SnapCell;
     use crate::server::{dispatch, test_ctx, test_state};
 
     // The producers (agents, jump, listview, clients::changed) are real code
     // here; nothing is faked.
 
-    fn report(state: AgentState, msg: Option<&str>) -> Report {
+    pub(super) fn report(state: AgentState, msg: Option<&str>) -> Report {
         Report {
             state: ReportState::Set(state),
             kind: Some("claude".into()),
@@ -671,7 +596,7 @@ mod tests {
         SidebarHook.on_input(state, client, &Input::Mouse(m), Instant::now())
     }
 
-    fn screen(state: &State, client: ClientId, cols: u16) -> Screen {
+    pub(super) fn screen(state: &State, client: ClientId, cols: u16) -> Screen {
         let mut screen = Screen::new(cols, 50);
         let cx = OverlayCtx {
             client,
@@ -724,7 +649,7 @@ mod tests {
     }
 
     /// The strip's columns (from the separator column, 127) of each line.
-    fn strip_of(l: &[String]) -> Vec<String> {
+    pub(super) fn strip_of(l: &[String]) -> Vec<String> {
         l.iter().map(|r| r.chars().skip(127).collect()).collect()
     }
 
@@ -970,47 +895,5 @@ mod tests {
         client_gone(&mut state, client);
         assert_eq!(reserved(&state, client, 160), 0);
         assert!(set(&mut state, ClientId(999), SidebarOp::On).is_err());
-    }
-
-    /// Golden: a child record under its pane's row, indented, with its title
-    /// (emoji and a combining mark), state and progress, and the root's own.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn sidebar_children_progress() {
-        use crate::server::agents::Extra;
-        let (mut state, client, p, _out) = setup(160);
-        set(&mut state, client, SidebarOp::On).expect("on");
-        let now = Instant::now();
-        let root = report(AgentState::Working, Some("busy"));
-        state
-            .agents
-            .decorate(p[2], &root, &Extra::new("", Some(7), None));
-        for (id, st, progress, title) in [
-            (
-                "deploy",
-                AgentState::Working,
-                Some(42),
-                Some("🚀 De\u{301}ploiement"),
-            ),
-            ("deploy/db", AgentState::Blocked, None, None),
-        ] {
-            let mut r = report(st, None);
-            r.blocked = (st == AgentState::Blocked).then(|| "auth".to_string());
-            state
-                .agents
-                .apply_child(p[2], &r, &Extra::new(id, progress, title), true, now);
-        }
-        let shown: Vec<String> = strip_of(&lines(&state, client, 160))
-            .iter()
-            .map(|l| l.trim_end().to_string())
-            .collect();
-        insta::assert_snapshot!("sidebar_children_progress", shown.join("\n"));
-        let drawn = screen(&state, client, 160);
-        let marks: Vec<&SnapCell> = drawn
-            .cells
-            .iter()
-            .filter(|c| !c.zerowidth.is_empty())
-            .collect();
-        assert_eq!((marks.len(), marks[0].c), (1, 'e'));
-        assert_eq!(marks[0].zerowidth, ['\u{301}']);
     }
 }

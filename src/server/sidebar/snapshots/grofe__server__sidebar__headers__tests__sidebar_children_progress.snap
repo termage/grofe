@@ -1,5 +1,5 @@
 ---
-source: src/server/sidebar.rs
+source: src/server/sidebar/headers.rs
 expression: "shown.join(\"\\n\")"
 ---
 
