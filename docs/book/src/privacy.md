@@ -18,8 +18,9 @@ Every outbound connection grofe can make, and what triggers it:
 | UDP (QUIC) to the host | A roaming remote session, after the ssh login has handed over a pinned certificate. It carries the same session as ssh and falls back to ssh. | `src/remote/quic.rs:456` |
 | `git clone` and `git fetch` of a pack's source | `grofe pack install` and `grofe pack update`, for packs whose source is a git URL. | `src/pack/git.rs:84`, `:97`, `:140` |
 | Your browser or opener | A program in a pane runs `$BROWSER` or `grofe open` with a URL. grofe hands the URL to `open`, `xdg-open` or your `$BROWSER` on your local machine, and only for `http`, `https` and `file` URLs. It does not fetch the URL. | `src/open.rs:125` |
+| Port forwards | A program in a remote pane listens on a port and `remote-forward-ports` is `ask` (you confirm) or `auto` (starts without a prompt). grofe listens on loopback only on your machine, and each connection to it reaches the remote's own local port through the proxy, carried over ssh or QUIC. | `src/remote/forward.rs:608`, `src/remote/forward/ports.rs:59`, `src/remote/proxy.rs:108` |
 
-Connections between the grofe client and server use a local Unix socket
+In local sessions the grofe client and server use a local Unix socket
 (`src/main.rs:1402`), not the network.
 
 ## Not covered
