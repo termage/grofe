@@ -169,13 +169,6 @@ fn visible(rows: &[Row], query: &str) -> Vec<usize> {
     listview::filter(&texts, query)
 }
 
-/// Whether `/` runs a binding in `table`, so only `C-f` searches.
-fn slash_bound(tables: &KeyTables, table: &str) -> bool {
-    tables
-        .get(table, &Key::new(KeyCode::Char('/'), Mods::default()))
-        .is_some()
-}
-
 /// A page key in the grouped view moves to the first row of the next or
 /// previous page as drawn (`pages` holds those rows). False for any other
 /// key, which [`step`] then takes.
@@ -208,7 +201,7 @@ fn step(ui: &mut ListState, rows: &[Row], tables: &KeyTables, table: &str, key: 
         };
         return Step::Redraw;
     }
-    if !ui.filtering && plain && key.code == KeyCode::Char('/') && !slash_bound(tables, table) {
+    if !ui.filtering && plain && key.code == KeyCode::Char('/') {
         ui.filtering = true;
         return Step::Redraw;
     }

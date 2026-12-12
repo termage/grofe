@@ -1,6 +1,6 @@
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 
-use super::{Row, active_pane, rows_for, slash_bound, visible};
+use super::{Row, active_pane, rows_for, visible};
 use crate::server::State;
 use crate::server::dispatch::options;
 use crate::server::listdraw::{self, draw_hint, fill, fit_text, put_marked, put_text, width, with};
@@ -18,11 +18,8 @@ const KEY_CAP: usize = 16;
 /// Columns are balanced, but never shorter than this.
 const MIN_HEIGHT: usize = 8;
 
-/// The grouped view's hint; `C-f` is named when `/` runs a binding.
-fn hint(slash_bound: bool) -> String {
-    let search = if slash_bound { "C-f" } else { "/" };
-    format!("type a key to run · {search} search · ↑↓ move · Esc close · C-Space palette")
-}
+/// The grouped view's hint.
+const HINT: &str = "type a key to run · / search · ↑↓ move · Esc close · C-Space palette";
 const SEARCH_HINT: &str = "Enter run · ↑↓ move · Esc back";
 
 /// The largest box: 70% of a wide client, nearly all of a narrow one, so
@@ -135,8 +132,6 @@ pub(super) struct View<'a> {
     pub table: &'a str,
     pub rows: &'a [Row],
     pub ui: &'a ListState,
-    /// `/` runs a binding, so only `C-f` searches.
-    pub slash_bound: bool,
 }
 
 /// Draws the menu centred on `screen`: groups in columns, or the search
@@ -157,8 +152,7 @@ pub(super) fn render(screen: &mut Screen, v: &View, mode: Style) {
     let shown = &cols[page * ncols..cols.len().min(page * ncols + ncols)];
     let used = shown.len().max(1);
     let height = shown.iter().map(Vec::len).max().unwrap_or(0).max(1);
-    let hint = hint(v.slash_bound);
-    let w = (used * colw + GAP * (used - 1) + 4).max(width(&hint) + 6);
+    let w = (used * colw + GAP * (used - 1) + 4).max(width(HINT) + 6);
     let (w, h) = (
         w.min(usize::from(full.cols)) as u16,
         (height + 2).min(usize::from(full.rows)) as u16,
@@ -198,7 +192,7 @@ pub(super) fn render(screen: &mut Screen, v: &View, mode: Style) {
             }
         }
     }
-    draw_hint(screen, area, &hint);
+    draw_hint(screen, area, HINT);
 }
 
 /// The search results, or, in a box with room for one row, every binding
@@ -231,12 +225,8 @@ fn draw_search(screen: &mut Screen, area: Rect, title: &str, v: &View, mode: Sty
         let at = (x, end, top + n - ui.top);
         draw_item(screen, at, kw, row, n == ui.selected, hits.as_deref(), mode);
     }
-    let hint = if v.ui.filtering {
-        SEARCH_HINT.to_string()
-    } else {
-        hint(v.slash_bound)
-    };
-    draw_hint(screen, area, &hint);
+    let hint = if v.ui.filtering { SEARCH_HINT } else { HINT };
+    draw_hint(screen, area, hint);
 }
 
 /// `key  label` in cells `x..end` of row `y`, the key bold and
@@ -317,7 +307,6 @@ impl Overlay for KeyMenuOverlay {
             table: &menu.table,
             rows: &rows,
             ui: &menu.ui,
-            slash_bound: slash_bound(&state.registry.key_tables, &menu.table),
         };
         render(screen, &view, mode_style(state, client));
         screen.cursor = None;
@@ -373,7 +362,6 @@ mod tests {
             table: "prefix",
             rows,
             ui,
-            slash_bound: false,
         };
         render(&mut screen, &view, mode());
         screen
@@ -460,7 +448,7 @@ mod tests {
             "no desc: command dimmed"
         );
         assert!(text.contains("╭─ Keys · prefix "), "{text}");
-        assert!(text.contains(&hint(false)), "{text}");
+        assert!(text.contains(HINT), "{text}");
     }
 
     #[test]
@@ -682,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn hint_names_c_f_when_slash_is_bound() {
+    fn hint_names_slash_even_when_slash_is_bound() {
         assert!(!is_reserved(&parse_key("/").expect("key")));
         let rows = [row("/", "g", Some("Describe key"), "x")];
         let mut screen = Screen::new(80, 20);
@@ -690,9 +678,8 @@ mod tests {
             table: "prefix",
             rows: &rows,
             ui: &ListState::default(),
-            slash_bound: true,
         };
         render(&mut screen, &view, mode());
-        assert!(lines(&screen).join("\n").contains(&hint(true)));
+        assert!(lines(&screen).join("\n").contains(HINT));
     }
 }
