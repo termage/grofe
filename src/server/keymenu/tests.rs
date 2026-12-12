@@ -364,8 +364,8 @@ async fn small_client_cuts_descriptions_with_an_ellipsis_only() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("type a key to run · C-f search")),
-        "the hint is in the box, and names C-f as prefix / is bound: {lines:#?}"
+            .any(|l| l.contains("type a key to run · / search")),
+        "the hint is in the box and names / even though prefix / is bound: {lines:#?}"
     );
 }
 
@@ -378,14 +378,13 @@ async fn detach_removes_menu() {
 }
 
 #[test]
-fn slash_searches_unless_bound() {
+fn slash_searches_even_when_bound() {
     let mut t = tables();
-    let mut ui = ListState::default();
-    assert_eq!(press_step(&mut ui, &t, "/"), Step::Redraw);
-    assert!(ui.filtering);
     bind(&mut t, "prefix", "/", &["list-keys"], None, false);
     let mut ui = ListState::default();
-    assert_eq!(press_step(&mut ui, &t, "/"), Step::Run(key("/")));
+    assert_eq!(press_step(&mut ui, &t, "/"), Step::Redraw);
+    assert!(ui.filtering, "/ searches, it never runs the bound key");
+    let mut ui = ListState::default();
     assert_eq!(press_step(&mut ui, &t, "C-f"), Step::Redraw);
     assert!(ui.filtering, "C-f still searches");
 }
