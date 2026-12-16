@@ -937,6 +937,10 @@ fn plugin_verbs_are_unknown_commands_under_the_tmux_name() {
         &["plugin-restart", "p"],
         &["float-pane"],
         &["place-pane", "-X", "1"],
+        &["agent", "next"],
+        &["choose-agent"],
+        &["agent-grid"],
+        &["agent-sidebar", "toggle"],
     ] {
         let out = tmux(&srv, args);
         assert!(!out.status.success(), "{args:?}: {out:?}");

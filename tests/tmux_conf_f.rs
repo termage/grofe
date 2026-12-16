@@ -10,6 +10,8 @@ use std::process::Command;
 
 mod common;
 
+use grofe::compat::tmux::GROFE_VERBS;
+
 use common::{CMD_TIMEOUT, CmdOutput, TestServer, run_bounded};
 
 fn fixture(name: &str) -> String {
@@ -199,23 +201,28 @@ fn f_relative_and_glob_named_paths_resolve_against_the_clients_cwd() {
     kill(&srv);
 }
 
-/// A tmux.conf that branches on `#{grofe_version}` and binds grofe's own
-/// overlays, as a config shared with real tmux does.
-const GROFE_ONLY_CONF: &str = "\
-%if \"#{grofe_version}\"
-set -g @grofe yes
-bind Space key-menu
-bind C-Space command-palette
-bind S toggle-scratchpad
-%else
-set -g @grofe no
-%endif
-";
+/// The key each of grofe's overlay verbs is bound to in [`grofe_only_conf`].
+fn overlay_key(index: usize) -> String {
+    format!("F{}", index + 1)
+}
+
+/// A tmux.conf that branches on `#{grofe_version}` and binds every one of
+/// grofe's overlay verbs, as a config shared with real tmux does.
+fn grofe_only_conf() -> String {
+    let binds: String = GROFE_VERBS
+        .iter()
+        .enumerate()
+        .map(|(i, verb)| format!("bind {} {verb}\n", overlay_key(i)))
+        .collect();
+    format!(
+        "%if \"#{{grofe_version}}\"\nset -g @grofe yes\n{binds}%else\nset -g @grofe no\n%endif\n"
+    )
+}
 
 fn start_with_grofe_only_conf() -> TestServer {
     let srv = TestServer::unstarted();
     let conf = srv.home.join("grofe-only.conf");
-    fs::write(&conf, GROFE_ONLY_CONF).unwrap();
+    fs::write(&conf, grofe_only_conf()).unwrap();
     ok(&srv, &["-f", conf.to_str().unwrap(), "new-session", "-d"]);
     srv
 }
@@ -231,15 +238,13 @@ fn f_grofe_version_is_set_while_the_startup_config_loads() {
 fn f_grofe_only_commands_bind_in_the_tmux_dialect() {
     let srv = start_with_grofe_only_conf();
     let keys = ok(&srv, &["list-keys", "-T", "prefix"]);
-    for (key, verb) in [
-        ("Space", "key-menu"),
-        ("C-Space", "command-palette"),
-        ("S", "toggle-scratchpad"),
-    ] {
+    for (i, verb) in GROFE_VERBS.iter().enumerate() {
+        let key = overlay_key(i);
         assert!(
             keys.lines().any(|l| {
                 let words: Vec<_> = l.split_whitespace().collect();
-                words.starts_with(&["bind-key", "-T", "prefix", key]) && words.contains(&verb)
+                words.starts_with(&["bind-key", "-T", "prefix", key.as_str()])
+                    && words.contains(verb)
             }),
             "{key} -> {verb}: {keys}"
         );
@@ -250,7 +255,7 @@ fn f_grofe_only_commands_bind_in_the_tmux_dialect() {
 #[test]
 fn the_default_tmux_conf_sees_grofe_version() {
     let srv = TestServer::unstarted();
-    fs::write(srv.home.join(".tmux.conf"), GROFE_ONLY_CONF).unwrap();
+    fs::write(srv.home.join(".tmux.conf"), grofe_only_conf()).unwrap();
     ok(&srv, &["new-session", "-d"]);
     assert_eq!(option(&srv, "@grofe"), "yes");
     kill(&srv);
@@ -262,9 +267,23 @@ fn f_grofe_version_is_set_under_grofe_identity_too() {
     let id = srv.home.join("id.toml");
     fs::write(&id, "compat-identity = \"grofe\"\n").unwrap();
     let conf = srv.home.join("grofe-only.conf");
-    fs::write(&conf, GROFE_ONLY_CONF).unwrap();
+    fs::write(&conf, grofe_only_conf()).unwrap();
     let args = ["-f", id.to_str().unwrap(), "-f", conf.to_str().unwrap()];
     ok(&srv, &[&args[..], &["new-session", "-d"]].concat());
     assert_eq!(option(&srv, "@grofe"), "yes");
+    kill(&srv);
+}
+
+#[test]
+fn f_version_is_set_while_the_startup_config_loads() {
+    let srv = TestServer::unstarted();
+    let conf = srv.home.join("version.conf");
+    fs::write(
+        &conf,
+        "%if \"#{>=:#{version},3.2}\"\nset -g @new yes\n%else\nset -g @new no\n%endif\n",
+    )
+    .unwrap();
+    ok(&srv, &["-f", conf.to_str().unwrap(), "new-session", "-d"]);
+    assert_eq!(option(&srv, "@new"), "yes");
     kill(&srv);
 }

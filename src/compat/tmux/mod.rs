@@ -566,7 +566,7 @@ pub(crate) fn dispatch(argv: &[String], ctx: &ClientCtx) -> Result<Vec<Command>,
 /// binds them inside `%if "#{grofe_version}"`, and real tmux never reads
 /// them. Every other grofe verb (the agent and plugin verbs) stays an
 /// unknown command under the tmux name.
-const GROFE_VERBS: &[&str] = &[
+pub const GROFE_VERBS: &[&str] = &[
     "key-menu",
     "command-palette",
     "settings",
