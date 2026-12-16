@@ -1,7 +1,7 @@
-Vendored read-only from morrieinmaas/canopy at tag v0.1.0
+Vendored read-only from termage/canopy at tag v0.1.0
 (refs/tags/v0.1.0 -> a5704efb9d35d3861a94de3e49a7116aadf33c24), via:
 
-  gh api repos/morrieinmaas/canopy/contents/<path>?ref=v0.1.0 \
+  gh api repos/termage/canopy/contents/<path>?ref=v0.1.0 \
     -H "Accept: application/vnd.github.raw"
 
 Blob SHAs at that ref:

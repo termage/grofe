@@ -41,14 +41,14 @@ jobs:
       - name: canopy at the pinned commit
         uses: actions/checkout@v4
         with:
-          repository: morrieinmaas/canopy
+          repository: termage/canopy
           ref: ${{ env.CANOPY_SHA }}
           path: compat-trees/canopy
 
       - name: athome at the pinned commit
         uses: actions/checkout@v4
         with:
-          repository: morrieinmaas/athome
+          repository: termage/athome
           ref: ${{ env.ATHOME_SHA }}
           path: compat-trees/athome
 
