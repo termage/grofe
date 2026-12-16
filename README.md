@@ -130,6 +130,10 @@ See
 [Switching from tmux](https://termage.github.io/grofe/docs/switching-from-tmux.html)
 for the gaps.
 
+Want a ready-made setup? [canopy](https://termage.github.io/canopy/) configures
+grofe's keys, status line and navigation. More at
+[termage.github.io](https://termage.github.io/).
+
 ## Remote sessions
 
 ```sh
