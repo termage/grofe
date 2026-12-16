@@ -562,10 +562,19 @@ pub(crate) fn dispatch(argv: &[String], ctx: &ClientCtx) -> Result<Vec<Command>,
     Ok(out)
 }
 
-/// grofe's own overlays, which the tmux dialect accepts too: a tmux.conf
+/// grofe's own overlay verbs, which the tmux dialect accepts too: a tmux.conf
 /// binds them inside `%if "#{grofe_version}"`, and real tmux never reads
-/// them. Every other grofe verb stays an unknown command under the tmux name.
-const GROFE_VERBS: &[&str] = &["key-menu", "command-palette", "settings"];
+/// them. Every other grofe verb (the agent and plugin verbs) stays an
+/// unknown command under the tmux name.
+const GROFE_VERBS: &[&str] = &[
+    "key-menu",
+    "command-palette",
+    "settings",
+    "new-scratchpad",
+    "toggle-scratchpad",
+    "choose-scratchpad",
+    "choose-notification",
+];
 
 /// Why [`dispatch_checked`] could not translate a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
