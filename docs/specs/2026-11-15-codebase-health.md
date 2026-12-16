@@ -300,3 +300,5 @@ real tmux and grofe in control mode and compares the transcripts with ids normal
 - The owner-corpus scripts and containers stay in the repo but out of CI (WS1 documents them in the
   archive).
 - Swap or stacked layouts, layout hot-reload and a command palette: not findings of this review.
+
+**Update 2026-12-16.** The rule that grofe never mentions canopy is reversed: README and the landing site now carry one line pointing to canopy as the ready-made setup.
