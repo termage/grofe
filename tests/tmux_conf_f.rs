@@ -206,6 +206,7 @@ const GROFE_ONLY_CONF: &str = "\
 set -g @grofe yes
 bind Space key-menu
 bind C-Space command-palette
+bind S toggle-scratchpad
 %else
 set -g @grofe no
 %endif
@@ -230,7 +231,11 @@ fn f_grofe_version_is_set_while_the_startup_config_loads() {
 fn f_grofe_only_commands_bind_in_the_tmux_dialect() {
     let srv = start_with_grofe_only_conf();
     let keys = ok(&srv, &["list-keys", "-T", "prefix"]);
-    for (key, verb) in [("Space", "key-menu"), ("C-Space", "command-palette")] {
+    for (key, verb) in [
+        ("Space", "key-menu"),
+        ("C-Space", "command-palette"),
+        ("S", "toggle-scratchpad"),
+    ] {
         assert!(
             keys.lines().any(|l| {
                 let words: Vec<_> = l.split_whitespace().collect();
@@ -239,5 +244,27 @@ fn f_grofe_only_commands_bind_in_the_tmux_dialect() {
             "{key} -> {verb}: {keys}"
         );
     }
+    kill(&srv);
+}
+
+#[test]
+fn the_default_tmux_conf_sees_grofe_version() {
+    let srv = TestServer::unstarted();
+    fs::write(srv.home.join(".tmux.conf"), GROFE_ONLY_CONF).unwrap();
+    ok(&srv, &["new-session", "-d"]);
+    assert_eq!(option(&srv, "@grofe"), "yes");
+    kill(&srv);
+}
+
+#[test]
+fn f_grofe_version_is_set_under_grofe_identity_too() {
+    let srv = TestServer::unstarted();
+    let id = srv.home.join("id.toml");
+    fs::write(&id, "compat-identity = \"grofe\"\n").unwrap();
+    let conf = srv.home.join("grofe-only.conf");
+    fs::write(&conf, GROFE_ONLY_CONF).unwrap();
+    let args = ["-f", id.to_str().unwrap(), "-f", conf.to_str().unwrap()];
+    ok(&srv, &[&args[..], &["new-session", "-d"]].concat());
+    assert_eq!(option(&srv, "@grofe"), "yes");
     kill(&srv);
 }
