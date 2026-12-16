@@ -7,6 +7,7 @@ mod vars;
 
 pub(crate) use self::ctx::*;
 pub(crate) use self::server::*;
+pub(crate) use self::vars::ServerWideVars;
 
 /// tmux's default `display-message` text.
 pub(super) const DEFAULT_MESSAGE: &str = "[#{session_name}] #{window_index}:#{window_name}, current pane #{pane_index} - (%H:%M %d-%b-%y)";

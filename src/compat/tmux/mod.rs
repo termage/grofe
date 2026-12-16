@@ -562,6 +562,11 @@ pub(crate) fn dispatch(argv: &[String], ctx: &ClientCtx) -> Result<Vec<Command>,
     Ok(out)
 }
 
+/// grofe's own overlays, which the tmux dialect accepts too: a tmux.conf
+/// binds them inside `%if "#{grofe_version}"`, and real tmux never reads
+/// them. Every other grofe verb stays an unknown command under the tmux name.
+const GROFE_VERBS: &[&str] = &["key-menu", "command-palette", "settings"];
+
 /// Why [`dispatch_checked`] could not translate a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
@@ -581,6 +586,9 @@ pub(crate) fn dispatch_checked(argv: &[String], ctx: &ClientCtx) -> Result<Vec<C
     let (name, args) = argv
         .split_first()
         .ok_or_else(|| Refusal::Syntax(ParseError::EmptyCommand.into()))?;
+    if GROFE_VERBS.contains(&name.as_str()) {
+        return dispatch_command(argv, ctx).map_err(Refusal::Syntax);
+    }
     let spec = resolve(name).map_err(Refusal::Syntax)?;
     let inv = Invocation {
         verb: spec.name,
@@ -645,6 +653,9 @@ fn translate_with(
     rewrites: &[Rewrite],
 ) -> Result<Vec<Command>, TmuxError> {
     let (name, args) = argv.split_first().ok_or(ParseError::EmptyCommand)?;
+    if GROFE_VERBS.contains(&name.as_str()) {
+        return Ok(vec![cmd::parse(argv)?]);
+    }
     let spec = resolve(name)?;
     let inv = Invocation {
         verb: spec.name,
