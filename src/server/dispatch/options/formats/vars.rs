@@ -4,9 +4,33 @@ use super::*;
 /// `tmux -V`'s number): the release the compat suite is recorded against.
 pub(in crate::server::dispatch::options) const TMUX_COMPAT_VERSION: &str = "3.7b";
 
+/// The variables that need no pane, session or client: what a format sees
+/// while the startup config loads, before any session exists.
+pub(crate) struct ServerWideVars<'a>(pub(crate) &'a Model);
+
+impl FormatVars for ServerWideVars<'_> {
+    fn get(&self, name: &str) -> Option<String> {
+        server_var(self.0, name)
+    }
+}
+
+fn server_var(model: &Model, name: &str) -> Option<String> {
+    use crate::compat::Identity;
+    match name {
+        "version" => Some(
+            match model.identity {
+                Identity::Grofe => env!("CARGO_PKG_VERSION"),
+                Identity::Tmux => TMUX_COMPAT_VERSION,
+            }
+            .to_string(),
+        ),
+        "grofe_version" => Some(env!("CARGO_PKG_VERSION").to_string()),
+        _ => None,
+    }
+}
+
 impl FormatVars for FormatCtx<'_> {
     fn get(&self, name: &str) -> Option<String> {
-        use crate::compat::Identity;
         use crate::types::MouseMode;
         let m = self.model;
         if name.starts_with('@') || builtin(name).is_some() {
@@ -20,16 +44,7 @@ impl FormatVars for FormatCtx<'_> {
             });
         }
         match name {
-            "version" => {
-                return Some(
-                    match m.identity {
-                        Identity::Grofe => env!("CARGO_PKG_VERSION"),
-                        Identity::Tmux => TMUX_COMPAT_VERSION,
-                    }
-                    .to_string(),
-                );
-            }
-            "grofe_version" => return Some(env!("CARGO_PKG_VERSION").to_string()),
+            "version" | "grofe_version" => return server_var(m, name),
             // Outside a loop; the loop's items say otherwise.
             "loop_last_flag" => return Some("0".to_string()),
             "server_sessions" => return Some(m.sessions.len().to_string()),

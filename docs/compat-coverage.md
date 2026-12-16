@@ -1053,6 +1053,17 @@ Done, each with a tmux 3.7b golden under `golden/b4rest/`: clock-mode mouse exit
 
 Not done: scrollbars and scroll-to-mouse; popup "To Horizontal/Vertical Pane"; CLI menu during a prompt; frozen pane during a chooser prompt; options `backspace`, `alternate-screen`, `scroll-on-clear`, `key-table` effects; `extended-keys` encoding to modifyOtherKeys panes; z-order of floats after swap-pane/rotate-window; respawn-pane clearing history and `history-limit` trimming; the remaining T3 items (scroll regions vs marks/images, OSC before first frame, same window linked twice, per-link alerts, copy-mode details, drag leaving the pane, client naming, XTSMGRAPHICS, OSC 8 to every client, popup modify mode, hooks client-active/theme/after-queue/after-lock-server).
 
+## grofe overlay verbs in the tmux dialect
+
+The tmux dialect resolves verbs against tmux's table and accepts one set
+beyond it, `GROFE_VERBS` in `src/compat/tmux/mod.rs`: `key-menu`,
+`command-palette`, `settings`, `new-scratchpad`, `toggle-scratchpad`,
+`choose-scratchpad` and `choose-notification`. They exist so a tmux.conf can
+bind them inside `%if "#{grofe_version}"` (real tmux never reads that
+branch). Every other grofe verb, the agent and plugin verbs included, stays
+an unknown command under the tmux name. `#{version}` and `#{grofe_version}`
+also expand while the startup config loads.
+
 ## Keys, targets, format variables and inert options (tmux parity)
 
 `send-keys` reads key names and encodes them with the same code as key bindings and typed
