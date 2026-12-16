@@ -6,7 +6,7 @@ Every artifact built and published by CI from a `v*` tag, each step also
 runnable locally through a `just` recipe:
 
 1. **Cargo metadata** for crates.io: description, repository, homepage
-   (`https://morrieinmaas.github.io/grofe/`), readme, keywords,
+   (`https://termage.github.io/grofe/`), readme, keywords,
    categories, and `include`/`exclude` so the package holds only what a
    build needs. `cargo publish --dry-run --locked` passes in CI on PRs.
 2. **.deb and .rpm** for the two Linux musl targets (x86_64, aarch64) via
