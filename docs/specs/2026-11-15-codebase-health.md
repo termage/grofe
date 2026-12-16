@@ -45,6 +45,8 @@ shipped files". Several docs are finished one-off notes that read like current d
 outside `docs/archive/` (and nothing personal inside it); no link in `docs/` or README is broken (a
 test checks relative links); the config reference test passes.
 
+**Update 2026-12-16.** The rule that grofe never mentions canopy is reversed: README and the landing site now carry one line pointing to canopy as the ready-made setup, so `canopy` is no longer part of the grep above.
+
 ## WS2 Test reliability
 
 **Why.** 261 sleeps or fixed millisecond waits across 55 test files. The CI failures on PR #11
@@ -300,5 +302,3 @@ real tmux and grofe in control mode and compares the transcripts with ids normal
 - The owner-corpus scripts and containers stay in the repo but out of CI (WS1 documents them in the
   archive).
 - Swap or stacked layouts, layout hot-reload and a command palette: not findings of this review.
-
-**Update 2026-12-16.** The rule that grofe never mentions canopy is reversed: README and the landing site now carry one line pointing to canopy as the ready-made setup.
