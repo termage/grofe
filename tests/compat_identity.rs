@@ -925,18 +925,23 @@ fn run_shell_jobs_get_tmux_s_variables() {
     let _ = tmux(&srv, &["kill-server"]);
 }
 
-/// `list-plugins`, `plugin-restart`, `float-pane` and `place-pane` are
-/// grofe's own verbs (spec §7.4):
+/// `list-plugins`, `plugin-restart`, `float-pane`, `place-pane` and the agent
+/// verbs (`agent`, `choose-agent`, `agent-grid`, `agent-sidebar`) are grofe's
+/// own verbs (spec §7.4) outside the `GROFE_VERBS` exception:
 /// under the `tmux` name they are unknown commands, as in tmux 3.7b, even
 /// on a server that has them, and a grofe-name call still runs them.
 #[test]
-fn plugin_verbs_are_unknown_commands_under_the_tmux_name() {
+fn grofe_only_verbs_are_unknown_commands_under_the_tmux_name() {
     let srv = start_as_tmux();
     for args in [
         &["list-plugins"][..],
         &["plugin-restart", "p"],
         &["float-pane"],
         &["place-pane", "-X", "1"],
+        &["agent", "next"],
+        &["choose-agent"],
+        &["agent-grid"],
+        &["agent-sidebar", "toggle"],
     ] {
         let out = tmux(&srv, args);
         assert!(!out.status.success(), "{args:?}: {out:?}");

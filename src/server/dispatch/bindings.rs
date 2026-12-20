@@ -21,13 +21,12 @@
 //! event, so `mouse_status_range` and a bare `=` target (M36-R3) work in
 //! it, a shell-form branch too.
 
-use crate::cmd::NoVars;
 use crate::cmd::{
     self, Condition, FormatVars, If, Inner, LoopItem, LoopKind, LoopSort, NameKind, Resolve, Target,
 };
 use crate::protocol::{ClientCtx, Failure};
 use crate::server::clients::{self, ClientVars};
-use crate::server::dispatch::options::{FormatCtx, ServerVars};
+use crate::server::dispatch::options::{FormatCtx, ServerVars, ServerWideVars};
 use crate::server::mouse::{self, MouseState};
 use crate::server::{Job, State, hooks, pane, prompt};
 use crate::types::PaneId;
@@ -184,7 +183,7 @@ pub(super) fn expand(state: &State, ctx: &ClientCtx, pane: Option<PaneId>, text:
         }
     };
     let Some(pane) = pane else {
-        return with(&NoVars);
+        return with(&ServerWideVars(model));
     };
     match clients::current_client(state, ctx).and_then(|id| state.clients.get(&id)) {
         Some(client) => {
