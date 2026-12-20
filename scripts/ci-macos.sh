@@ -55,7 +55,7 @@ acceptance() {
   if [ -z "$canopy" ]; then
     canopy="$tmp/canopy"
     sha="$(awk '$1 == "canopy" { print $2 }' tests/fixtures/compat/golden/tc_13/PINS)"
-    git clone --quiet https://github.com/morrieinmaas/canopy "$canopy"
+    git clone --quiet https://github.com/termage/canopy "$canopy"
     git -C "$canopy" checkout --quiet "$sha"
   fi
   # Captured first, so a failed provisioning stops the run.

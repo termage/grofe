@@ -6,7 +6,7 @@ Every artifact built and published by CI from a `v*` tag, each step also
 runnable locally through a `just` recipe:
 
 1. **Cargo metadata** for crates.io: description, repository, homepage
-   (`https://morrieinmaas.github.io/grofe/`), readme, keywords,
+   (`https://termage.github.io/grofe/`), readme, keywords,
    categories, and `include`/`exclude` so the package holds only what a
    build needs. `cargo publish --dry-run --locked` passes in CI on PRs.
 2. **.deb and .rpm** for the two Linux musl targets (x86_64, aarch64) via
@@ -22,7 +22,7 @@ runnable locally through a `just` recipe:
 5. **Homebrew tap**: `packaging/homebrew/grofe.rb.tmpl` rendered with the
    release's four tarball URLs and sha256s (macOS arm64/x86_64, Linux
    arm64/x86_64) and pushed as `Formula/grofe.rb` to
-   `morrieinmaas/homebrew-tap` by a `release.yml` job using the tap's
+   `termage/homebrew-tap` by a `release.yml` job using the tap's
    write deploy key, secret `HOMEBREW_TAP_DEPLOY_KEY`. The job is skipped, not failed, when the secret
    is absent.
 6. **AUR `grofe-bin`**: `packaging/aur/PKGBUILD.tmpl` rendered from the
